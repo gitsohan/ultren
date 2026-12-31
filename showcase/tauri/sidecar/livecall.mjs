@@ -40,6 +40,11 @@ const frameLevel = (data) => {
   return { rms: n ? Math.sqrt(sum / n) : 0, ms: n / 16 };
 };
 
+// After their goodbye: the call hangs up this long after her goodbye has played; if she hasn't finished a turn by
+// BYE_WAIT_MS it goes on that, and by BYE_MAX_MS it hangs up whatever is happening.
+const BYE_PAUSE_MS = 600, BYE_WAIT_MS = 5000, BYE_MAX_MS = 12_000;
+const REST_MS = 10 * 60_000; // how long it waits to be called back before letting the mic go
+
 /**
  * makeBrain(emit): a Live brain for one call (async: the key is looked up first). ask: the app's yes/no card.
  * toClassic: switches the voice mode to Classic. anim(name): a tool's tag, as Classic shows it. hangUpHint: how to hang
@@ -49,13 +54,62 @@ const frameLevel = (data) => {
  * the tools and what they returned), for the memory pass Classic runs when a conversation ends; only when he said
  * enough (MIN_LEARN_CHARS), and never when the app quits.
  */
-export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () => null, hangUpHint = '', newTurn = () => {}, log = () => {}, inkStarted = () => {}, onEnd = () => {}, holdMs = DRAW_HOLD_MS, cutIn = CUT_IN, now = Date.now }) {
+export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () => null, hangUpHint = '', newTurn = () => {}, log = () => {}, inkStarted = () => {}, onEnd = () => {}, leaves = () => false, dismisses = () => false, onBye = () => {}, rests = () => false, makeSentry = null, calledBack = () => false, holdMs = DRAW_HOLD_MS, cutIn = CUT_IN, now = Date.now }) {
   let brain = null, call = 0, capturing = false, opening = false;
   let ready = false, pending = []; // ready: the call is up; pending: crops waiting for it
   let turn = null; // her reply on screen: { shown, speech }
   let request; // the request their turn started (newTurn's), for the log
   let speechId = null; // the reply audio playing now
   let playEnd = 0, wakeAfter = 0; // when her voice received so far ends playing; no wake opens a call before wakeAfter
+  // Told to leave: her goodbye plays out, then the call hangs up. Nothing heard afterwards calls it off (words still being
+  // written down and room noise look like a new turn), and it doesn't depend on any one more message from Gemini.
+  let byeTimer = null, saidOut = false; // saidOut: her turn has finished since they said goodbye
+  const stay = () => { clearInterval(byeTimer); byeTimer = null; };
+  const leave = () => {
+    if (byeTimer) return;
+    const me = call, since = now();
+    saidOut = false;
+    byeTimer = setInterval(() => {
+      const waited = now() - since;
+      if (waited < BYE_MAX_MS && ((!saidOut && waited < BYE_WAIT_MS) || now() < playEnd + BYE_PAUSE_MS)) return;
+      stay();
+      if (me === call) { hangUp('bye'); onBye(); if (makeSentry && rests()) rest(); }
+    }, 100);
+  };
+  // Resting after a goodbye (Call me back): the mic goes to a listen-only session with no tools but come_back, and
+  // nothing it says or writes is shown or played. It ends when they call, on any hang-up, or after REST_MS.
+  let resting = 0, sentry = null, restTimer = null, rests_ = 0; // resting: this rest's number, 0 when not resting
+  const endRest = () => {
+    if (!resting) return false;
+    resting = 0; clearTimeout(restTimer);
+    sentry?.stop(); sentry = null;
+    capture(false);
+    log('rest_end', {});
+    return true;
+  };
+  let comeBack = () => {};
+  async function rest() {
+    const me = resting = ++rests_;
+    const back = () => { if (resting === me) comeBack(); };
+    capture(true);
+    restTimer = setTimeout(endRest, REST_MS);
+    restTimer.unref?.();
+    log('rest_start', {});
+    let s;
+    try {
+      s = await makeSentry((e) => {
+        if (resting !== me) return;
+        if (e.type === 'caption' && e.who === 'user' && calledBack(e.text)) back();
+        else if (e.type === 'error') endRest();
+      }, back);
+      if (resting !== me) return s.stop();
+      sentry = s;
+      await s.start();
+    } catch (err) {
+      log('rest_error', { message: String(err?.message ?? err).slice(0, 200) });
+      if (resting === me) endRest();
+    }
+  }
   let cutId = null, loudMs = 0; // cutId: the reply he cut in on (its late audio is dropped); loudMs: how long he's been loud
   // draw in the call: its lines are said by her after the tool answers, so its overlay segments are held here (by
   // tool call id) and released when her voice after that answer starts. answered: the answer went out.
@@ -92,6 +146,7 @@ export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () 
     turn = null;
   };
   const closed = () => {
+    stay();
     flushDraws();
     ready = false; pending = [];
     capture(false);
@@ -112,6 +167,7 @@ export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () 
         if (e.state === 'closed') return; // closed() runs once, from hangUp or the error
         if (e.state !== 'connecting') { ready = true; for (const [d, m] of pending.splice(0)) brain?.pushImage(d, m); }
         if (e.state === 'listening') { capture(true); flushDraws(); if (turn && !speechId) endTurn(); }
+        if (e.state === 'listening') saidOut = true;
         if (e.state !== 'speaking') ui({ kind: 'live', state: e.state, hint: e.state === 'listening' ? `Live · Listening… ${typeof hangUpHint === 'function' ? hangUpHint() : hangUpHint}`.trim() : undefined });
         return;
       case 'audio':
@@ -138,6 +194,8 @@ export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () 
       case 'caption':
         words[e.who === 'user' ? 'user' : 'jarvis'].text = e.text;
         if (e.done) turnDone(e.who === 'user' ? 'user' : 'jarvis');
+        if (e.done && e.who === 'user' && leaves(e.text)) leave();
+        else if (e.done && e.who !== 'user') saidOut = true;
         if (e.who === 'user') stats.heard = Math.max(stats.heard, e.text.length);
         if (e.who === 'user') { if (!e.done) ui({ kind: 'live', heard: e.text }); return; }
         startTurn();
@@ -148,6 +206,7 @@ export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () 
         if (e.done) endTurn();
         return;
       case 'tool':
+        if (dismisses(e.name)) leave();
         log('tool', toolLog({ turn: request, id: e.id, name: e.name, args: e.args }));
         keepAll();
         messages.push({ role: 'assistant', content: [{ type: 'tool_call', name: e.name, args: e.args }] });
@@ -176,6 +235,7 @@ export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () 
     micPeak: +stats.peak.toFixed(4), turns: stats.turns, heardChars: stats.heard, voiceChunks: stats.voice });
 
   function hangUp(why = 'tap') {
+    if (endRest()) return true;
     if (opening) { dropOpening(); return true; }
     if (!brain) return false;
     const b = brain;
@@ -196,17 +256,19 @@ export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () 
   }
 
   async function fail(reason, message) {
+    endRest();
     if (brain) { hangUp(reason); log('live_error', { reason, message: String(message ?? '').slice(0, 200) }); }
     const yes = await ask({ placeholder: liveErrorText(reason), choices: [SWITCH_TO_CLASSIC, 'Not now'] });
     if (yes) toClassic();
   }
 
-  return {
+  const api = {
     get open() { return !!brain || opening; },
     /** Whether a wake word may open a call now: none is open, and her last voice has had time to play out. */
     wakeOk() { return !brain && !opening && now() >= wakeAfter; },
     /** Opens the call, or hangs up the open one. */
     async toggle() {
+      endRest();
       if (brain) return hangUp('tap');
       if (opening) return hangUp('tap');
       const me = ++call;
@@ -227,9 +289,12 @@ export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () 
       await b.start();
     },
     hangUp,
+    /** Stops waiting to be called back (the switch turned off, Stop). */
+    endRest,
     /** A problem outside the call itself (the helper's mic): hang up and show the card. */
     fail,
     pcm(data) {
+      if (sentry) return sentry.pushAudio(data);
       if (!brain) return;
       brain.pushAudio(data);
       const { rms, ms } = frameLevel(data);
@@ -268,6 +333,11 @@ export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () 
     /** A background agent's news for the open call; false when there's no call to take it. */
     news(text) { if (!brain) return false; brain.news(text); return true; },
   };
+  comeBack = () => {
+    endRest();
+    api.toggle().then(() => brain?.news('They just called you back. Say a very short hello.')).catch((e) => console.error('[live] come back', e?.message));
+  };
+  return api;
 }
 
 /**

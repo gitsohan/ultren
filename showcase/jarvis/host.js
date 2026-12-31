@@ -437,6 +437,7 @@
     if (!a) return;
     if ((m.type === 'state' && m.state !== 'listening') || m.type === 'final') hearing = false;
     if (m.type === 'state' && m.state === 'listening') {
+      dropBye();
       hearing = true;
       dropAutoListen();
       if (ask) finishAsk(null);
@@ -505,6 +506,27 @@
     } else if (m.state === 'thinking') { if (notchOn()) N().think(); else listen?.processing(); }
   }
 
+  // They said goodbye: once the goodbye back has been read and heard, everything goes, kept replies too.
+  let byeTimer = 0;
+  function dropBye() { clearInterval(byeTimer); byeTimer = 0; }
+  function onBye(m) {
+    dropBye();
+    const since = performance.now();
+    byeTimer = setInterval(() => {
+      const waited = performance.now() - since;
+      const speaking = m.speech ? !Jarvis.voiceOut?.finished?.(m.speech) : Jarvis.voiceOut?.playing();
+      if (waited < 2500 || (speaking && waited < 20_000)) return;
+      dropBye();
+      dropAutoListen();
+      if (Jarvis.ink?.busy) { Jarvis.ink.clear({ all: true }); send({ type: 'ink_cleared' }); }
+      endTalk(); listen?.close(); listen = null;
+      panel()?.close();
+      Jarvis.notch?.close();
+      const a = getAgent();
+      if (a?.visible) a.hide();
+    }, 150);
+  }
+
   // Moved to the screen the cursor is on: drop the sidekick from its old spot and hold messages until
   // the page has its new size and the cursor's new position, so it appears right beside the cursor.
   let held = null;
@@ -535,6 +557,9 @@
     if (m.kind === 'size') { for (const t of Jarvis.tiles ?? []) t.creature.setForm?.(m.size); return; }
     if (m.kind === 'style') { Jarvis.setStyle(m.style); return; }
     if (m.kind === 'keep_replies') { Jarvis.keepReplies = !!m.on; return; }
+    if (m.kind === 'bye') { onBye(m); return; }
+    if (m.kind === 'agent' && m.e?.type === 'start') dropBye();
+    if (m.kind === 'live' && m.state && m.state !== 'closed') dropBye(); // called straight back
     if (m.kind === 'look') {
       for (const t of Jarvis.tiles ?? []) t.creature.setLook?.(m.look);
       field.setAttribute('aria-label', `Message for ${NAMES[m.look] ?? NAMES.jarvis}`);

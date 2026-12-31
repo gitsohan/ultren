@@ -473,4 +473,87 @@ const setup = ({ tools = [], key = 'k', answer = null, newTurn, now } = {}) => {
   assert.match(rust, /Some\("live_cancel"\) => Some\(json!\(\{ "type": "live_cancel" \}\)\)/, 'the shell passes live_cancel straight to the sidecar');
 }
 
+{ // Saying goodbye in a call: her goodbye back, then it hangs up; anything else leaves it open.
+  const t = fakeTransport();
+  let byes = 0;
+  const call = createLiveCall({
+    makeBrain: async (emit) => createLiveBrain({ emit, connect: t.connect, key: 'k', tools: [], system: () => '' }),
+    ui: () => {}, send: () => {}, ask: async () => null, toClassic: () => {},
+    leaves: (words) => /bye/i.test(words), onBye: () => byes++,
+  });
+  await call.toggle();
+  await until(() => t.calls.length === 1);
+  const s = t.calls[0];
+  const turn = (heard, said) => s.server({ serverContent: { inputTranscription: { text: heard }, outputTranscription: { text: said }, turnComplete: true } });
+  turn('What time is it?', 'Nine.');
+  await new Promise((r) => setTimeout(r, 800));
+  assert.equal(call.open, true, 'an ordinary turn keeps the call');
+  turn('OK, bye.', 'Bye!');
+  await until(() => byes === 1);
+  assert.equal(call.open, false, 'the call ended after the goodbye');
+}
+{ // Words the list doesn't know: the model calls go_away, says goodbye, and the call ends the same way.
+  const { z } = await import('zod');
+  const t = fakeTransport();
+  let byes = 0;
+  const tools = [{ name: 'go_away', description: 'Leave.', parameters: z.object({}), execute: async () => 'ok' }];
+  const call = createLiveCall({
+    makeBrain: async (emit) => createLiveBrain({ emit, connect: t.connect, key: 'k', tools, system: () => '' }),
+    ui: () => {}, send: () => {}, ask: async () => null, toClassic: () => {},
+    dismisses: (name) => name === 'go_away', onBye: () => byes++,
+  });
+  await call.toggle();
+  await until(() => t.calls.length === 1);
+  const s = t.calls[0];
+  s.server({ serverContent: { inputTranscription: { text: 'Biến đi.' } } });
+  s.server({ toolCall: { functionCalls: [{ id: 'g1', name: 'go_away', args: {} }] } });
+  await until(() => s.sent.some((m) => m.tool));
+  s.server({ serverContent: { outputTranscription: { text: 'Chào nhé!' }, turnComplete: true } });
+  s.server({ serverContent: { inputTranscription: { text: '(noise)' } } }); // heard after: still leaves
+  await until(() => byes === 1);
+  assert.equal(call.open, false);
+}
+{ // Gemini sends nothing more after go_away: it still hangs up.
+  const { z } = await import('zod');
+  const t = fakeTransport();
+  let byes = 0, clock = 0;
+  const tools = [{ name: 'go_away', description: 'Leave.', parameters: z.object({}), execute: async () => 'ok' }];
+  const call = createLiveCall({
+    makeBrain: async (emit) => createLiveBrain({ emit, connect: t.connect, key: 'k', tools, system: () => '' }),
+    ui: () => {}, send: () => {}, ask: async () => null, toClassic: () => {},
+    dismisses: (name) => name === 'go_away', onBye: () => byes++, now: () => (clock += 500),
+  });
+  await call.toggle();
+  await until(() => t.calls.length === 1);
+  t.calls[0].server({ toolCall: { functionCalls: [{ id: 'g2', name: 'go_away', args: {} }] } });
+  await until(() => byes === 1, 5000);
+  assert.equal(call.open, false);
+}
+{ // Call me back: after a goodbye it rests (mic on, nothing shown) until called, then opens a new call.
+  const t = fakeTransport();
+  const uis = [], sends = [];
+  const call = createLiveCall({
+    makeBrain: async (emit) => createLiveBrain({ emit, connect: t.connect, key: 'k', tools: [], system: () => '' }),
+    makeSentry: async (emit) => createLiveBrain({ emit, connect: t.connect, key: 'k', tools: [], system: () => '', guidance: '' }),
+    ui: (m) => uis.push(m), send: (m) => sends.push(m), ask: async () => null, toClassic: () => {},
+    leaves: (w) => /bye/i.test(w), rests: () => true, calledBack: (w) => /hey jarvis/i.test(w), now: ((c) => () => (c += 300))(0),
+  });
+  const mic = () => sends.filter((m) => m.type === 'live_capture').at(-1)?.on;
+  await call.toggle();
+  await until(() => t.calls.length === 1);
+  t.calls[0].server({ serverContent: { inputTranscription: { text: 'bye' }, turnComplete: true } });
+  await until(() => t.calls.length === 2, 5000);
+  assert.equal(call.open, false, 'no call while resting');
+  assert.equal(mic(), true, 'but the mic is on');
+  const shown = uis.length;
+  t.calls[1].server({ serverContent: { inputTranscription: { text: 'talking to someone else' }, outputTranscription: { text: 'x' }, turnComplete: true } });
+  assert.equal(uis.length, shown, 'nothing shown while resting');
+  t.calls[1].server({ serverContent: { inputTranscription: { text: 'Hey Jarvis' } } });
+  await until(() => t.calls.length === 3);
+  assert.equal(t.calls[1].closed, true);
+  assert.equal(call.open, true, 'back in a call');
+  call.hangUp('tap');
+  assert.equal(mic(), false);
+}
+
 console.log('livecall tests passed');

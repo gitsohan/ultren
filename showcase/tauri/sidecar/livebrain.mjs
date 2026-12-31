@@ -49,14 +49,14 @@ export const langLine = (code) => {
  * is named in the prompt. Native-audio Live models take their language from the conversation and the system
  * instruction (the Live API guide), so it isn't sent as speechConfig.languageCode.
  */
-export function createLiveBrain({ emit, tools, system, slow = SLOW_TOOLS, speechLang = 'auto', ...liveOpts }) {
+export function createLiveBrain({ emit, tools, system, slow = SLOW_TOOLS, speechLang = 'auto', guidance = LIVE_GUIDANCE, ...liveOpts }) {
   const running = new Map(); // call id → AbortController
   const held = []; // agent news waiting for a quiet moment
   const quiet = () => live.state === 'listening' && !running.size;
   const flush = () => { while (held.length && quiet()) live.pushNote(held.shift()); };
   const live = createLive({
     ...liveOpts,
-    systemInstruction: () => `${val(system) ?? ''}\n\n${LIVE_GUIDANCE}${langLine(val(speechLang))}`,
+    systemInstruction: () => `${val(system) ?? ''}\n\n${guidance}${langLine(val(speechLang))}`,
     tools: () => liveDeclarations(val(tools), slow),
     emit: (e) => {
       if (e.type === 'toolCall') return batch(e.calls);
