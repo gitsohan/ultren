@@ -792,6 +792,7 @@
           if (x === 'voice' && !hasKey) { ui.key = tts; render(`key-${tts}`); note(`Add a ${T} key to hear me talk.`); return; }
           act(`replies:${x}`);
         }, 'replies', { text: 'I answer in writing only.', voice: `I say my answers out loud too, in the voice below${hasKey ? '' : `. Needs a ${T} key`}.` }),
+        toggle('Mute by voice', 'Say “be quiet” and I switch to Text only. Ask me to talk again and I check first.', state.muteByVoice, () => act('mutebyvoice'), 'mutebyvoice'),
         el('p', { className: 'sub', textContent: 'Voice provider' }),
         picks('Voice provider', Object.entries(TTS_NAMES), tts, (x) => {
           if (x !== 'voicestudio' && !state[`${x}Key`]) { ui.key = x; note(`Add a ${TTS_NAMES[x]} key to hear me talk.`); } // its key field opens with it
@@ -1462,6 +1463,7 @@
       if (id.startsWith('effort_')) { const at = id.indexOf(':'); s.efforts[id.slice(7, at)] = id.slice(at + 1); setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }
       if (s.voice && id === 'voicecmds') { s.voice.commands = !s.voice.commands; setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }
       if (s.voice && id === 'callback') { s.voice.callBack = !s.voice.callBack; setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }
+      if (id === 'mutebyvoice') { s.muteByVoice = !s.muteByVoice; setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }
       if (id === 'keepreplies') { s.keepReplies = !s.keepReplies; setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }
       if (s.voice && ['autolisten', 'listenevery'].includes(id)) { const k = id === 'autolisten' ? 'autoListen' : 'listenEvery'; s.voice[k] = !s.voice[k]; setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }
       if (s.voice && id.startsWith('speechlang:')) { s.voice.lang = id.slice(11); s.voice.langOnline = ['ar-SA', 'he-IL'].includes(s.voice.lang) ? true : null; setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }

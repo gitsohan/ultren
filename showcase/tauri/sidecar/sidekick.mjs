@@ -44,7 +44,7 @@ import { SLOW_TOOLS, copyText, createTools, expand, fitImage, imageBlock, oneYes
 import { describeMarks } from './marks.mjs';
 import { faviconFor } from './draw.mjs';
 import { QUESTIONS, openNote, answerTurn, wantsSkip, endsChat, splitTurn, plain, stripNote, tourBeats, goalFrom, showcaseBeats } from './intro.mjs';
-import { COME_BACK, GO_AWAY, GO_AWAY_DESCRIPTION, callsBack, restPrompt, saysGoodbye } from './voicecmd.mjs';
+import { COME_BACK, GO_AWAY, GO_AWAY_DESCRIPTION, callsBack, saysNo, saysYes, voiceSwitch, restPrompt, saysGoodbye } from './voicecmd.mjs';
 import { SpeechText, CueFilter, VOICE_CUES, LISTEN_SECS, listenWait, listensAfter } from './speech.mjs';
 import { createSpeaker, voiceProblemText, voiceWhy } from './speaker.mjs';
 import { LITE_BUDGET, LITE_TOOLS, LITE_TURNS, liteSystem } from './lite.mjs';
@@ -146,6 +146,8 @@ const DEFAULTS = {
   liveModel: DEFAULT_LIVE_MODEL, // the Gemini Live model
   replies: 'text', // 'voice': spoken (with Fish Audio or Gemini) as well as shown
   keepReplies: false, // replies, and the card, stay on screen until clicked away or Esc
+  muteByVoice: false, // "be quiet" switches to Text only, "talk again" back (after a yes)
+  muted: false, // told to be quiet: Live's voice isn't played either
   callBack: false, // after a goodbye in Live, keep listening (mic to Gemini) until called by name
   voiceCommands: false, // spoken commands Jarvis acts on itself (voicecmd.mjs): saying goodbye sends it away
   speechLang: 'auto', // the language talking is recognised in (macOS): 'auto' follows the Mac's language list, or a locale like 'ar-SA'
@@ -862,7 +864,7 @@ Speed: ${userName} is waiting, so get them the result in the fewest, quickest st
 On screen or in an app: when asked to do something there, use the screen tools (take_screenshot, read_window, open, act_in_app, draw) directly; never read, search or run commands on Jarvis's own code or tool definitions to work out how they behave (even when that code is in their files): each tool's description is all you need.${MAC ? ' On a Mac, shortcuts use cmd (cmd+a, cmd+right), never control.' : ''}${HANDS_OK ? `
 Filling something in from what you know about ${userName} ("fill this in", "based on what you know about me", a form or a doc with blank lines): read_window that app once to list the blank fields by their labels (a screenshot only if it shows no words). Answer each from the memory section first, else from their second brain with read_file and search_files (its index first, then the note it points to; not run_command), never a guess. Type the exact value as you found it, never shortened or made up; when notes give different names, use the one on their business context card. Then fill them yourself, without asking about each field: a form field with fill; a line in a document like "Name:" with click_text on the label, key end, then type a space and the value; an answer that goes on the line below its question (a question, then a "-" or empty line) with click_text on the question, key down, key end, then type the value; never click_text a single character like "-" (every dash on the page matches it): click the question, then key down; if click_text can't find the words, take_screenshot once and click_at that spot instead; one field per act_in_app call, and check its result shows the value before the next (no screenshot needed, except on a page drawn without readable text like Google Docs, where one take_screenshot at the end checks them all). Never select all or delete what's already there to fill it in. At the end, ask only for the fields you couldn't find, in one short question.` : ''}
 Several things in one request ("do x, then y, then z", numbered steps): do every one, in the order given. Parallel calls are listed in the order given (calls that change things, like opening a page or app or acting in one, run in the order you list them). If a step is blocked, refused or fails, still do the ones after it that don't depend on it, then say which step didn't happen and why. With 3 or more parts, also show them with plan_steps (see its description): it only ever rides along with other tool calls, so it costs no extra time. Before your final reply, check from the tool results that each step was really done.
-A cookie or consent banner, sign-up pop-up or "open in app" prompt in the way of the task: close it and carry on (for cookies pick the reject or essential-only option, else close; never accept on their behalf), and mention it in a few words. Don't stop to ask about it.${config.voiceCommands ? `\nVoice commands are on: whenever what they said is a goodbye to you, or telling you to leave, hide or rest, in any language or slang, always call ${GO_AWAY}, along with one short goodbye. A goodbye without that call leaves you on screen and the mic open. Judge by meaning: speech to text may misspell it.` : ''}
+A cookie or consent banner, sign-up pop-up or "open in app" prompt in the way of the task: close it and carry on (for cookies pick the reject or essential-only option, else close; never accept on their behalf), and mention it in a few words. Don't stop to ask about it.${config.voiceCommands ? `\nVoice commands are on: whenever what they said is a goodbye to you, or telling you to leave, hide or rest, in any language or slang, always call ${GO_AWAY}, along with one short goodbye. A goodbye without that call leaves you on screen and the mic open. Judge by meaning: speech to text may misspell it.` : ''}${config.muteByVoice ? '\nMute by voice is on: the app itself turns your voice off or back on when they ask, and asks them to confirm. Never use tools, the screen, apps or settings for that, and never say it is done.' : ''}
 Personality: ${LOOK_STYLE[config.look] ?? LOOK_STYLE.jarvis} In your own way, you're in ${userName}'s corner and hold them to what they said they'd do (the body tags above are for those moments).
 Name apps and things the way ${userName} knows them (Gmail, the Downloads folder, "that button"), never your tools or steps (no "read_window", "act_in_app", "I'll take a screenshot").
 When you write as ${userName} (an email, a message, a post, a form answer), sound like them, plain and in their words, never like you: no cheekiness, emoji or tags in it.
@@ -1463,6 +1465,8 @@ const liveCall = createLiveCall({
   hangUpHint: () => (HOTKEYS_OK ? `tap ${talkWords()} or Esc to hang up` : ''),
   newTurn: startRequest,
   leaves: (words) => isGoodbye(words),
+  muted: () => !!config.muted,
+  heard: (words) => voiceCommand(words),
   dismisses: (tool) => tool === GO_AWAY && !!config.voiceCommands,
   onBye: () => ui({ kind: 'bye' }),
   log: logLine,
@@ -1870,6 +1874,7 @@ async function setReplies(mode) {
   await voiceKeysLoaded;
   if (mode === 'voice' && !speech.on) return voiceKeyLogin({ thenVoice: true });
   if (mode === 'voice' && tts().local && !(await studioReady())) return;
+  if (mode === 'voice' && config.muted) { config.muted = false; saveConfig(); } // picked by hand: no longer told to be quiet
   if (config.replies === mode) return;
   config.replies = mode; saveConfig();
   agentStale = true; // the spoken and written styles are different prompts
@@ -2372,7 +2377,7 @@ function panelState() {
     style: config.uiStyle ?? 'pixel',
     look: config.look ?? DEFAULT_LOOK, looks: LOOKS.map(([id, label]) => [id, label]), name: lookName(),
     size: sizeNow(), sizes: SIZES,
-    voiceMode: voiceModeOf(config), replies: VOICE_ON() ? 'voice' : 'text', keepReplies: !!config.keepReplies, tts: tts().id, fishKey: hasVoiceKey('fish'), geminiKey: hasVoiceKey('gemini'),
+    voiceMode: voiceModeOf(config), replies: VOICE_ON() ? 'voice' : 'text', muteByVoice: !!config.muteByVoice, keepReplies: !!config.keepReplies, tts: tts().id, fishKey: hasVoiceKey('fish'), geminiKey: hasVoiceKey('gemini'),
     fishModel: config.fishModel, fishModels: FISH_CHOICES, fishFree: tts().id === 'fish' && speech.on && speech.model.endsWith('-free'),
     geminiVoice: geminiVoice(), geminiVoices: GEMINI_VOICES, geminiShared: ttsKeys.gemini === 'shared',
     geminiModel: config.geminiModel, geminiModels: GEMINI_CHOICES,
@@ -2743,6 +2748,7 @@ async function onMenu(id, via) {
   else if (id === 'autolisten') { config.autoListen = !config.autoListen; saveConfig(); menu(); }
   else if (id === 'voicecmds') { config.voiceCommands = !config.voiceCommands; if (!config.voiceCommands) liveCall.endRest(); saveConfig(); agentStale = true; menu(); }
   else if (id === 'callback') { config.callBack = !config.callBack; if (!config.callBack) liveCall.endRest(); saveConfig(); menu(); }
+  else if (id === 'mutebyvoice') { config.muteByVoice = !config.muteByVoice; if (!config.muteByVoice) { config.muted = false; dropUnmuteAsk(); } saveConfig(); menu(); }
   else if (id === 'keepreplies') { config.keepReplies = !config.keepReplies; saveConfig(); ui({ kind: 'keep_replies', on: config.keepReplies }); menu(); }
   else if (id === 'listenevery') { config.listenEvery = !config.listenEvery; saveConfig(); agentStale = true; menu(); }
   else if (id.startsWith('listensecs:') && LISTEN_SECS.includes(Number(id.slice(11)))) { config.listenSecs = Number(id.slice(11)); saveConfig(); menu(); }
@@ -2809,7 +2815,62 @@ async function onHighlight(area) {
   } finally { snapping = false; fs.unlink(file).catch(() => {}); }
 }
 // Words said while the talk or highlight keys were held, maybe with an area circled with the highlight keys.
+// Mute by voice: what they said, when it was one of its commands (or the answer to one) and has been dealt with here.
+// true: done. 'hush': done, and in a Live call her own reply to it is dropped, so nothing covers the card or claims
+// it's done before they've agreed. false: not ours.
+let unmuteAsk = null; // { vi, card, timer } while waiting for their yes
+function dropUnmuteAsk() {
+  if (!unmuteAsk) return;
+  const { card, timer } = unmuteAsk;
+  unmuteAsk = null; clearTimeout(timer); card.abort();
+}
+function voiceCommand(text) {
+  if (!config.muteByVoice) return false;
+  const names = myNames();
+  if (unmuteAsk) {
+    const { vi } = unmuteAsk;
+    if (saysYes(text, names)) { dropUnmuteAsk(); unmuteVoice(vi); return 'hush'; }
+    if (saysNo(text, names)) { dropUnmuteAsk(); return 'hush'; }
+  }
+  // Anything else (noise, other talk) leaves the question up.
+  const c = voiceSwitch(text, names);
+  if (!c) return false;
+  if (c.want === 'quiet') {
+    dropUnmuteAsk();
+    if (config.muted || (config.replies !== 'voice' && !liveCall.open)) return false;
+    config.replies = 'text'; config.muted = true; saveConfig(); agentStale = true;
+    speech.stop(); speech.stopWarm?.(); ui({ kind: 'speech', stop: true }); menu(); if (panelOpen) panel();
+    say(c.vi ? 'Ok, mình chỉ nhắn chữ thôi nhé.' : 'Okay, text only from now on.', 'happy');
+    return true;
+  }
+  if (unmuteAsk) return 'hush'; // asked again (or the same words heard twice): the card is already up
+  if (!config.muted && config.replies === 'voice') return false;
+  const card = new AbortController(), mine = unmuteAsk = { vi: c.vi, card };
+  mine.timer = setTimeout(() => { if (unmuteAsk === mine) dropUnmuteAsk(); }, 60_000);
+  mine.timer.unref?.();
+  ask({ placeholder: c.vi ? 'Bật lại giọng nói nhé? Bấm hoặc nói “đồng ý”.' : 'Turn my voice back on? Click, or say “yes”.', choices: c.vi ? ['Đồng ý', 'Không'] : ['Yes', 'No'], deny: 'no' }, card.signal)
+    // Closed without a click (they started talking): the spoken answer still counts.
+    .then((answer) => {
+      if (unmuteAsk !== mine || (answer !== 'yes' && answer !== 'no')) return;
+      dropUnmuteAsk();
+      if (answer === 'yes') unmuteVoice(mine.vi);
+    });
+  return 'hush';
+}
+async function unmuteVoice(vi) {
+  await voiceKeysLoaded;
+  config.muted = false;
+  const voiced = speech.on && (!tts().local || (await studioReady()));
+  if (voiced) config.replies = 'voice';
+  saveConfig(); agentStale = true; menu(); if (panelOpen) panel();
+  // In a call she says it herself, out loud.
+  if (liveCall.news(`The app has just turned your voice back on, after they agreed. Say one short sentence in ${vi ? 'Vietnamese' : 'their language'} that you can talk again.`)) return;
+  if (voiced) speakLine(vi ? 'Mình nói lại được rồi đây.' : 'I can talk again.', 'happy');
+  else say(vi ? 'Giọng nói chưa được cài đặt, xem mục Speaking nhé.' : "My voice isn't set up yet. Check Speaking in settings.", 'concerned');
+}
+
 async function onSpoken(text, area) {
+  if (voiceCommand(text)) { if (area?.file) fs.unlink(area.file).catch(() => {}); return; }
   if (!area?.file) return enqueue(text, { interrupt: true, image: takeSnap(), byVoice: true });
   try {
     await fitImage(area.file);

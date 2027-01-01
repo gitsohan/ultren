@@ -54,7 +54,7 @@ const REST_MS = 10 * 60_000; // how long it waits to be called back before letti
  * the tools and what they returned), for the memory pass Classic runs when a conversation ends; only when he said
  * enough (MIN_LEARN_CHARS), and never when the app quits.
  */
-export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () => null, hangUpHint = '', newTurn = () => {}, log = () => {}, inkStarted = () => {}, onEnd = () => {}, leaves = () => false, dismisses = () => false, onBye = () => {}, rests = () => false, makeSentry = null, calledBack = () => false, holdMs = DRAW_HOLD_MS, cutIn = CUT_IN, now = Date.now }) {
+export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () => null, hangUpHint = '', newTurn = () => {}, log = () => {}, inkStarted = () => {}, onEnd = () => {}, leaves = () => false, dismisses = () => false, onBye = () => {}, muted = () => false, heard = () => false, rests = () => false, makeSentry = null, calledBack = () => false, holdMs = DRAW_HOLD_MS, cutIn = CUT_IN, now = Date.now }) {
   let brain = null, call = 0, capturing = false, opening = false;
   let ready = false, pending = []; // ready: the call is up; pending: crops waiting for it
   let turn = null; // her reply on screen: { shown, speech }
@@ -110,6 +110,17 @@ export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () 
       if (resting === me) endRest();
     }
   }
+  let acted = false; // a voice command in this turn of theirs has been acted on
+  // Asked when her reply starts (they've finished talking, and nothing has played yet) and again at the turn's end.
+  // hush: the app is handling what they said, so her reply to it is neither shown nor played, until her turn ends.
+  let hush = false;
+  const command = (text) => {
+    if (acted || !text) return;
+    const done = heard(text);
+    if (!done) return;
+    acted = true;
+    if (done === 'hush') { hush = true; ui({ kind: 'speech', stop: true }); speechId = null; endTurn(); }
+  };
   let cutId = null, loudMs = 0; // cutId: the reply he cut in on (its late audio is dropped); loudMs: how long he's been loud
   // draw in the call: its lines are said by her after the tool answers, so its overlay segments are held here (by
   // tool call id) and released when her voice after that answer starts. answered: the answer went out.
@@ -160,6 +171,7 @@ export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () 
     if (me !== call) return; // a call already hung up
     switch (e.type) {
       case 'turn':
+        acted = false;
         stats.turns++;
         request = newTurn();
         return;
@@ -167,12 +179,16 @@ export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () 
         if (e.state === 'closed') return; // closed() runs once, from hangUp or the error
         if (e.state !== 'connecting') { ready = true; for (const [d, m] of pending.splice(0)) brain?.pushImage(d, m); }
         if (e.state === 'listening') { capture(true); flushDraws(); if (turn && !speechId) endTurn(); }
-        if (e.state === 'listening') saidOut = true;
+        if (e.state === 'listening') { saidOut = true; hush = false; }
         if (e.state !== 'speaking') ui({ kind: 'live', state: e.state, hint: e.state === 'listening' ? `Live · Listening… ${typeof hangUpHint === 'function' ? hangUpHint() : hangUpHint}`.trim() : undefined });
         return;
       case 'audio':
         stats.voice++;
         if (e.id === cutId) return;
+        command(words.user.text);
+        if (hush) return;
+        // Told to be quiet: her words still show, nothing is played, and drawings go on without their voice.
+        if (muted()) { for (const [id, h] of [...held]) if (h.answered) release(id, false); return; }
         for (const [id, h] of [...held]) if (h.answered) release(id, true);
         speechId = e.id;
         playEnd = Math.max(playEnd, now()) + (Buffer.byteLength(e.pcm ?? '', 'base64') / 2 / (e.rate || 24000)) * 1000;
@@ -193,11 +209,13 @@ export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () 
         return;
       case 'caption':
         words[e.who === 'user' ? 'user' : 'jarvis'].text = e.text;
+        if (e.done && e.who === 'user') command(e.text);
         if (e.done) turnDone(e.who === 'user' ? 'user' : 'jarvis');
         if (e.done && e.who === 'user' && leaves(e.text)) leave();
         else if (e.done && e.who !== 'user') saidOut = true;
         if (e.who === 'user') stats.heard = Math.max(stats.heard, e.text.length);
         if (e.who === 'user') { if (!e.done) ui({ kind: 'live', heard: e.text }); return; }
+        if (hush) return;
         startTurn();
         if (e.text.length > turn.shown.length && e.text.startsWith(turn.shown)) {
           ui({ kind: 'agent', e: { type: 'text', text: e.text.slice(turn.shown.length) } });
@@ -206,13 +224,14 @@ export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () 
         if (e.done) endTurn();
         return;
       case 'tool':
+        command(words.user.text); // before the tool runs (it's told to do nothing if this was a command)
         if (dismisses(e.name)) leave();
         log('tool', toolLog({ turn: request, id: e.id, name: e.name, args: e.args }));
         keepAll();
         messages.push({ role: 'assistant', content: [{ type: 'tool_call', name: e.name, args: e.args }] });
         startTurn();
         ui({ kind: 'agent', e: { type: 'tool', id: e.id, anim: anim(e.name) } });
-        return;
+        return acted ? "The app has already handled what they said. Do nothing else about it, and don't say anything changed." : undefined;
       case 'toolEnd':
         messages.push({ role: 'tool', content: [{ content: String(e.output ?? ''), isError: !e.ok }] });
         // Cancelled or failed: what it held never draws (a cancelled drawing is taken off the overlay).

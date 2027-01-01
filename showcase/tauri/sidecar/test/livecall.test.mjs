@@ -556,4 +556,46 @@ const setup = ({ tools = [], key = 'k', answer = null, newTurn, now } = {}) => {
   assert.equal(mic(), false);
 }
 
+{ // A voice command is acted on before her reply plays: told to be quiet, her words show and nothing is heard.
+  const t = fakeTransport();
+  const uis = [];
+  let quiet = false, asked = 0;
+  const call = createLiveCall({
+    makeBrain: async (emit) => createLiveBrain({ emit, connect: t.connect, key: 'k', tools: [], system: () => '' }),
+    ui: (m) => uis.push(m), send: () => {}, ask: async () => null, toClassic: () => {},
+    muted: () => quiet, heard: (w) => { if (!/be quiet/i.test(w)) return false; quiet = true; asked++; return true; },
+  });
+  await call.toggle();
+  await until(() => t.calls.length === 1);
+  t.calls[0].server({ serverContent: { inputTranscription: { text: 'Be quiet.' } } });
+  t.calls[0].server({ serverContent: { modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: 'AAAA' } }] }, outputTranscription: { text: 'Okay.' }, turnComplete: true } });
+  assert.equal(uis.filter((m) => m.kind === 'speech' && m.pcm).length, 0);
+  assert.equal(asked, 1, 'once a turn');
+  assert.ok(uis.some((m) => m.kind === 'agent' && m.e.type === 'text'), 'the words still show');
+  call.hangUp('tap');
+}
+
+{ // Asked to talk again: her own reply to it is dropped, and a tool she reaches for finds the command already handled.
+  const t = fakeTransport();
+  const uis = [], ran = [];
+  const tools = [{ name: 'click', description: '', parameters: { type: 'object', properties: {} }, execute: () => { ran.push(1); return 'ok'; } }];
+  const call = createLiveCall({
+    makeBrain: async (emit) => createLiveBrain({ emit, connect: t.connect, key: 'k', tools, system: () => '' }),
+    ui: (m) => uis.push(m), send: () => {}, ask: async () => null, toClassic: () => {},
+    heard: (w) => (/talk again/i.test(w) ? 'hush' : false),
+  });
+  await call.toggle();
+  await until(() => t.calls.length === 1);
+  t.calls[0].server({ serverContent: { inputTranscription: { text: 'Talk again.' } } });
+  t.calls[0].server({ toolCall: { functionCalls: [{ id: '1', name: 'click', args: {} }] } });
+  await until(() => t.calls[0].sent.some((m) => m.tool));
+  assert.equal(ran.length, 0, 'the tool never ran');
+  t.calls[0].server({ serverContent: { modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: 'AAAA' } }] }, outputTranscription: { text: 'Done.' }, turnComplete: true } });
+  assert.equal(uis.filter((m) => m.kind === 'speech' && m.pcm).length, 0);
+  assert.equal(uis.filter((m) => m.kind === 'agent' && m.e.type === 'text').length, 0);
+  t.calls[0].server({ serverContent: { modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: 'AAAA' } }] }, turnComplete: true } });
+  assert.equal(uis.filter((m) => m.kind === 'speech' && m.pcm).length, 1, 'her next words are heard');
+  call.hangUp('tap');
+}
+
 console.log('livecall tests passed');

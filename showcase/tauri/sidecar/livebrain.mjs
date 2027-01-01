@@ -83,14 +83,14 @@ export function createLiveBrain({ emit, tools, system, slow = SLOW_TOOLS, speech
   async function run({ id, name, args }) {
     const ac = new AbortController();
     running.set(id, ac);
-    emit({ type: 'tool', id, name, args });
+    const handled = emit({ type: 'tool', id, name, args }); // text: answer with this and don't run the tool
     const cancelled = new Promise((res) => ac.signal.addEventListener('abort', () => res(null), { once: true }));
     const work = (async () => {
       let response, ok = false;
       try {
         const tool = val(tools).find((t) => t.name === name);
         if (!tool) throw new Error(unknownToolMessage(name, val(tools).map((t) => t.name)));
-        const raw = await tool.execute(parse(tool, args), { signal: ac.signal, toolCallId: id });
+        const raw = typeof handled === 'string' ? handled : await tool.execute(parse(tool, args), { signal: ac.signal, toolCallId: id });
         const content = typeof raw === 'string' ? raw : raw?.content ?? '';
         const parts = typeof content === 'string' ? [{ type: 'text', text: content }] : content;
         for (const b of parts) if (b.type === 'image' && !ac.signal.aborted) live.pushImage(b.data, b.mediaType);

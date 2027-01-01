@@ -29,3 +29,25 @@ export function callsBack(text, names = []) {
   return !!who.length && new RegExp(`(?:^| )(?:${any(GREETINGS)}) (?:${any(who)})(?: |$)`, 'u').test(clean(text));
 }
 export const restPrompt = (names) => `You are resting: they sent you away. Stay silent, whatever you hear: never speak, answer or comment. Your only job is to notice them calling you back by name. Your name is ${names.join(' or ')} (speech may mishear or misspell it). Call ${COME_BACK} only when they address you by that name to bring you back ("hey ${names[0]}", "ê ${names[0]}", "này ${names[0]}", "${names[0]}, quay lại"). Not for talk with other people, a phone call, music or a film, and not when the name is only mentioned.`;
+
+// Mute by voice (Speaking): the app acts on these itself, without waiting for the model. Only the whole of what was said
+// counts, so "turn off the speaker" or "say that in Vietnamese again" is left to the model. vi: answer in Vietnamese.
+const QUIET = { en: ['be quiet', 'shut up', 'stop talking', 'mute yourself', 'mute', 'quiet'], vi: ['im đi', 'im lặng đi', 'im mồm đi', 'im mẹ đi', 'câm đi', 'câm mồm đi', 'câm mẹ đi', 'đừng nói nữa', 'tắt tiếng mày đi', 'tắt tiếng của mày đi', 'mày tắt tiếng đi'] };
+const SPEAK = { en: ['unmute', 'unmute yourself', 'talk again', 'speak again', 'you can talk again', 'turn your voice back on'], vi: ['bật tiếng lại', 'bật tiếng lại đi', 'bật tiếng mày lại', 'bật tiếng mày lên', 'nói lại đi', 'mày nói lại đi', 'nói có tiếng lại đi', 'mày nói lại có tiếng được không'] };
+const YES = ['yes', 'yeah', 'yep', 'sure', 'ok', 'okay', 'confirm', 'do it', 'đồng ý', 'mình đồng ý', 'xác nhận', 'được', 'ừ', 'ừm', 'có', 'chắc chắn', 'bật đi'];
+const NO = ['no', 'nope', 'cancel', 'không', 'không đồng ý', 'không cần', 'khỏi', 'thôi', 'đừng', 'đừng bật'];
+const AROUND = ['ok', 'okay', 'ừ', 'ừm', 'hey', 'please', 'now', 'thôi', 'ê', 'này', 'mày', 'bạn', 'được rồi', 'đi', 'nhé', 'nha', 'nhá', 'ạ', 'giúp mình'];
+
+function whole(text, list, names) {
+  const around = any([...AROUND, ...names.map(clean).filter(Boolean)]);
+  return new RegExp(`^(?:(?:${around}) )*(?:${any(list)})(?: (?:${around}))*$`, 'u').test(clean(text));
+}
+/** { want: 'quiet' | 'speak', vi } when all that was said is one of those, else null. */
+export function voiceSwitch(text, names = []) {
+  for (const [want, lists] of [['quiet', QUIET], ['speak', SPEAK]]) {
+    for (const lang of ['en', 'vi']) if (whole(text, lists[lang], names)) return { want, vi: lang === 'vi' };
+  }
+  return null;
+}
+export const saysYes = (text, names = []) => whole(text, YES, names);
+export const saysNo = (text, names = []) => whole(text, NO, names);
