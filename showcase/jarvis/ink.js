@@ -98,13 +98,16 @@
     return out;
   }
   // A stroke from a to b as a hand draws it: a slight bow, a touch of wobble, ends not quite where asked.
+  // Clean style rules its lines: no hand wobble, bow or jitter.
+  const ruled = () => R.uiStyle === 'clean';
   function handLine(a, b, o = {}) {
+    if (ruled()) return dense([a, b], 2);
     const d = dist(a, b), bow = (o.bow ?? rnd(-0.025, 0.025)) * d, wob = wobble(Math.min(1.2, d * 0.01)), nx = -(b[1] - a[1]) / (d || 1), ny = (b[0] - a[0]) / (d || 1);
     const j = o.jitter ?? 2, A = [a[0] + rnd(-j, j), a[1] + rnd(-j / 2, j / 2)], B = [b[0] + rnd(-j, j), b[1] + rnd(-j / 2, j / 2)];
     const n = Math.max(8, Math.ceil(d / 2));
     return Array.from({ length: n + 1 }, (_, k) => { const u = k / n, off = Math.sin(u * Math.PI) * bow + wob(u); return [lerp(A[0], B[0], u) + nx * off, lerp(A[1], B[1], u) + ny * off]; });
   }
-  const handPath = (pts, amp = 1.2) => { const d = dense(pts, 2), wob = wobble(amp); return d.map((p, i) => { const q = d[Math.min(i + 1, d.length - 1)], r0 = d[Math.max(i - 1, 0)], tx = q[0] - r0[0], ty = q[1] - r0[1], tl = Math.hypot(tx, ty) || 1, off = wob(i / d.length); return [p[0] + (ty / tl) * off, p[1] - (tx / tl) * off]; }); };
+  const handPath = (pts, amp = 1.2) => { const d = dense(pts, 2), wob = wobble(ruled() ? 0 : amp); return d.map((p, i) => { const q = d[Math.min(i + 1, d.length - 1)], r0 = d[Math.max(i - 1, 0)], tx = q[0] - r0[0], ty = q[1] - r0[1], tl = Math.hypot(tx, ty) || 1, off = wob(i / d.length); return [p[0] + (ty / tl) * off, p[1] - (tx / tl) * off]; }); };
   const boxOf = (pts) => { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const [x, y] of pts) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); } return [x0, y0, x1 - x0, y1 - y0]; };
   const grow = (r, g) => [r[0] - g, r[1] - g, r[2] + 2 * g, r[3] + 2 * g];
   const overlap = (a, b) => Math.max(0, Math.min(a[0] + a[2], b[0] + b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[1] + a[3], b[1] + b[3]) - Math.max(a[1], b[1]));
@@ -520,10 +523,10 @@
     let curve;
     if (o.via) curve = handPath(catmull(o.via, false), 0.8);
     else {
-      const bend = (o.bend ?? 0.25) + rnd(-0.04, 0.04), mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2, c = [mx - (b[1] - a[1]) * bend, my + (b[0] - a[0]) * bend];
+      const bend = ruled() ? 0 : (o.bend ?? 0.25) + rnd(-0.04, 0.04), mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2, c = [mx - (b[1] - a[1]) * bend, my + (b[0] - a[0]) * bend];
       curve = handPath(Array.from({ length: 41 }, (_, k) => { const t = k / 40; return [(1 - t) ** 2 * a[0] + 2 * (1 - t) * t * c[0] + t * t * b[0], (1 - t) ** 2 * a[1] + 2 * (1 - t) * t * c[1] + t * t * b[1]]; }), 0.8);
     }
-    const end = curve[curve.length - 1], prev = curve[Math.max(0, curve.length - 8)], ang = Math.atan2(end[1] - prev[1], end[0] - prev[0]), hl = rnd(11, 15), sp = rnd(2.5, 2.8);
+    const end = curve[curve.length - 1], prev = curve[Math.max(0, curve.length - 8)], ang = Math.atan2(end[1] - prev[1], end[0] - prev[0]), hl = ruled() ? 13 : rnd(11, 15), sp = ruled() ? 2.65 : rnd(2.5, 2.8);
     const head = handLine([end[0] + Math.cos(ang + sp) * hl, end[1] + Math.sin(ang + sp) * hl], end, { jitter: 0.5 }).concat(handLine(end, [end[0] + Math.cos(ang - sp) * hl, end[1] + Math.sin(ang - sp) * hl], { jitter: 0.5 }));
     // flow: bright squares run along it once it's drawn, like a flow diagram's moving links (still, with reduced motion).
     const L = o.flow ? len(curve) : 0;

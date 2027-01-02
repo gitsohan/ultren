@@ -1314,6 +1314,9 @@
     if (m.kind === 'state') {
       const first = !state; state = m.state;
       window.Jarvis?.setStyle?.(state.style);
+      // The header carries the character's name.
+      const heading = document.getElementById('title');
+      if (heading && state.name) heading.textContent = document.title = state.name === 'JARVIS' ? 'Jarvis' : state.name;
       if (ui.arm && !document.querySelector(`[data-k="${CSS.escape(ui.arm)}"]`)) ui.arm = null;
       render(null, first);
       if (m.state.tab) show(m.state.tab, true); // opened for a reason (asked with nothing signed in: the Model page)
@@ -1376,7 +1379,7 @@
         { name: 'notion', remote: true, where: 'https://mcp.notion.com/mcp', enabled: true, state: 'needs-login', toolCount: 0, error: 'Requires login.' },
         { name: 'everything', remote: false, where: 'npx -y @modelcontextprotocol/server-everything', enabled: true, state: 'error', toolCount: 0, error: 'spawn npx ENOENT' },
         { name: 'files', remote: false, where: 'npx -y @modelcontextprotocol/server-filesystem ~/Desktop', enabled: false, state: 'off', toolCount: 0, error: null }],
-      name: 'JARVIS', look: 'jarvis', looks: [['jarvis', 'JARVIS'], ['classic', 'Roamie'], ['glayos', 'GlayOS'], ['ultren', 'Ultren'], ['anime', 'Anime Girl'], ['sarah', 'Sarah'], ['adrian', 'Adrian'], ['rita', 'Rita X']],
+      name: 'JARVIS', look: 'jarvis', looks: [['jarvis', 'JARVIS'], ['classic', 'Roamie'], ['glayos', 'Glay'], ['ultren', 'Ultren'], ['anime', 'Mika'], ['sarah', 'Sarah'], ['adrian', 'Adrian'], ['rita', 'Rita']],
       size: 'default', sizes: [['default', 'Default'], ['small', 'Small'], ['cursor', 'Cursor']],
       replies: 'voice', fishKey: true, fishModel: 'drama-3', fishFree: false,
       // ?tts=gemini: Gemini as the voice, its key saved.

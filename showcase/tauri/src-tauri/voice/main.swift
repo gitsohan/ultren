@@ -480,6 +480,8 @@ final class AutoGain {
 enum WakeWord {
     static let greetings: Set<String> = ["hey", "hi", "hay", "heya", "hiya"]
     static let defaultNames = ["jarvis"]
+    /// The longest word that may come before the bare name.
+    static let shortCall = 5
     // Set and read on the main thread.
     private(set) static var names = defaultNames
     /// The chosen name as a word for the recogniser's hints ("Friday"); nil for the default, Jarvis.
@@ -527,6 +529,19 @@ enum WakeWord {
     /// but it looks like a try, why it missed (for the log: never the words themselves).
     static func scan(_ text: String) -> (rest: String?, distance: Int?, miss: String?) {
         let words = tokens(text)
+        // The name itself, heard exactly, after one short word that opens what was said, whatever that word
+        // is ("ê", "này", "yo", or however the recogniser wrote it).
+        func opens(_ i: Int) -> Bool {
+            i == 0 || text[words[i - 1].range.upperBound ..< words[i].range.lowerBound].contains(where: { ".?!".contains($0) })
+        }
+        for (i, w) in words.enumerated() where i <= 1 || opens(i) || opens(i - 1) {
+            guard names.contains(w.word) else { continue }
+            let afterOne = i > 0 && opens(i - 1) && words[i - 1].word.count <= shortCall
+                && text[words[i - 1].range.upperBound ..< w.range.lowerBound].allSatisfy({ $0 == " " || $0 == "," })
+            guard afterOne else { continue } // the name alone never wakes
+            let rest = text[w.range.upperBound...].drop(while: { !$0.isLetter && !$0.isNumber })
+            return (String(rest).trimmingCharacters(in: .whitespacesAndNewlines), 0, nil)
+        }
         var closest: Int?, late = false
         for (i, w) in words.enumerated() where greetings.contains(w.word) && i + 1 < words.count {
             let before = text[(i == 0 ? text.startIndex : words[i - 1].range.upperBound) ..< w.range.lowerBound]
@@ -1467,6 +1482,13 @@ if args.contains("--test-wake") {
     check("Hey Harvey", nil)
     check("Hey jars is ready", nil)
     check("Jarvis is great", nil)
+    check("Jarvis", nil)
+    check("Ê Jarvis, mở Safari", "mở Safari")
+    check("Này Jarvis ơi", "ơi")
+    check("Yo, Jarvis.", "")
+    check("About Jarvis", "")
+    check("Talking about Jarvis", nil)
+    check("Please Jervis", nil) // not a greeting, so the name must be exact
     check("I told him hey Jarvis", nil)
     check("Um hey Jarvis, open Mail", "open Mail")
     check("Okay, hi Jarvis", "")

@@ -598,4 +598,41 @@ const setup = ({ tools = [], key = 'k', answer = null, newTurn, now } = {}) => {
   call.hangUp('tap');
 }
 
+{ // A new character or call name: the open call starts over, so it is told who it is now.
+  const t = fakeTransport();
+  let name = 'Rita';
+  const call = createLiveCall({
+    makeBrain: async (emit) => createLiveBrain({ emit, connect: t.connect, key: 'k', tools: [], system: () => `You are ${name}.` }),
+    ui: () => {}, send: () => {}, ask: async () => null, toClassic: () => {},
+  });
+  call.renew();
+  assert.equal(t.calls.length, 0, 'nothing open, nothing to renew');
+  await call.toggle();
+  await until(() => t.calls.length === 1);
+  name = 'Jarvis';
+  call.renew();
+  await until(() => t.calls.length === 2);
+  assert.equal(t.calls[0].closed, true);
+  assert.equal(call.open, true);
+  call.hangUp('tap');
+}
+
 console.log('livecall tests passed');
+
+{ // Esc with Call me back on: the call hangs up and it waits to be called; Esc again leaves that wait alone.
+  const t = fakeTransport();
+  const sent = [], logs = [];
+  const call = createLiveCall({
+    makeBrain: async (emit) => createLiveBrain({ emit, connect: t.connect, key: 'k', tools: [], system: () => '' }),
+    makeSentry: async () => ({ start: async () => {}, stop: () => {}, pushAudio: () => {} }),
+    ui: () => {}, send: (m) => sent.push(m), ask: async () => null, toClassic: () => {}, rests: () => true, log: (e) => logs.push(e),
+  });
+  await call.toggle();
+  await until(() => t.calls.length === 1);
+  assert.equal(call.hangUp('esc'), true);
+  assert.ok(logs.includes('rest_start'));
+  assert.deepEqual(sent.at(-1), { type: 'live_capture', on: true });
+  assert.equal(call.hangUp('esc'), false);
+  assert.ok(!logs.includes('rest_end'));
+  call.endRest();
+}

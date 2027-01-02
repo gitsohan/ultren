@@ -8,6 +8,10 @@
 //   {kind:'live', turn:true}    she's answering: the listening bubble makes way for her reply
 // The helper hears {type:'live_capture', on} (through send) to start and stop the call's mic.
 import { toolLog } from './safety.mjs';
+import { CueFilter } from './speech.mjs';
+
+// Voice cues ("[gentle]") are for the voice only, never shown. A caption is the whole turn so far.
+const uncued = (text) => { const f = new CueFilter(); return f.push(text) + f.flush(); };
 
 const ERRORS = {
   key: 'Live mode needs a Gemini key. Add one on the Speaking page in Settings, or switch to Classic.',
@@ -217,15 +221,17 @@ export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () 
         if (e.who === 'user') { if (!e.done) ui({ kind: 'live', heard: e.text }); return; }
         if (hush) return;
         startTurn();
-        if (e.text.length > turn.shown.length && e.text.startsWith(turn.shown)) {
-          ui({ kind: 'agent', e: { type: 'text', text: e.text.slice(turn.shown.length) } });
-          turn.shown = e.text;
+        // A bracket still being written waits until it's closed.
+        const shown = uncued(e.done ? e.text : e.text.replace(/\[[^\]]{0,40}$/, ''));
+        if (shown.length > turn.shown.length && shown.startsWith(turn.shown)) {
+          ui({ kind: 'agent', e: { type: 'text', text: shown.slice(turn.shown.length) } });
+          turn.shown = shown;
         }
         if (e.done) endTurn();
         return;
       case 'tool':
         command(words.user.text); // before the tool runs (it's told to do nothing if this was a command)
-        if (dismisses(e.name)) leave();
+        if (dismisses(e.name) && !acted) leave(); // "be quiet" taken for "go away" doesn't hide me
         log('tool', toolLog({ turn: request, id: e.id, name: e.name, args: e.args }));
         keepAll();
         messages.push({ role: 'assistant', content: [{ type: 'tool_call', name: e.name, args: e.args }] });
@@ -254,6 +260,7 @@ export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () 
     micPeak: +stats.peak.toFixed(4), turns: stats.turns, heardChars: stats.heard, voiceChunks: stats.voice });
 
   function hangUp(why = 'tap') {
+    if (why === 'esc' && resting) return false; // Esc clears the screen; it doesn't stop me listening for my name
     if (endRest()) return true;
     if (opening) { dropOpening(); return true; }
     if (!brain) return false;
@@ -271,6 +278,8 @@ export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () 
     if (why !== 'quit' && heard >= MIN_LEARN_CHARS) {
       try { Promise.resolve(onEnd(said, why)).catch((err) => console.error('[live] memory pass', err?.message)); } catch (err) { console.error('[live] memory pass', err?.message); }
     }
+    // Esc is "get off my screen": with Call me back on, I still wait to be called, as after a goodbye.
+    if (why === 'esc' && makeSentry && rests()) rest();
     return true;
   }
 
@@ -308,6 +317,13 @@ export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () 
       await b.start();
     },
     hangUp,
+    /** Who I am changed (character, call name): an open call, or the wait to be called back, starts over with it. */
+    renew() {
+      if (resting) { endRest(); rest(); return; }
+      if (!brain && !opening) return;
+      hangUp('renew');
+      api.toggle().catch((e) => console.error('[live] renew', e?.message));
+    },
     /** Stops waiting to be called back (the switch turned off, Stop). */
     endRest,
     /** A problem outside the call itself (the helper's mic): hang up and show the card. */

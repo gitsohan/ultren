@@ -19,3 +19,7 @@ for (const bad of ['Bob', 'Mr Friday', 'R2D2', 'Fri-day', 'okay', 'Alexa', 'x'.r
 assert.equal(wakeName({}), 'Jarvis');
 assert.equal(wakeName({ wakeName: 'Friday' }), 'Friday');
 console.log('wake name tests: passed');
+assert.equal(wakeName({ look: 'anime' }), 'Mika', 'the character\'s name');
+assert.equal(wakeName({ look: 'sarah', wakeName: 'Beobeo' }), 'Beobeo', 'a chosen name stays');
+assert.deepEqual(cleanWakeName('sarah', 'Sarah'), { ok: true, name: '' });
+assert.deepEqual(cleanWakeName('Jarvis', 'Sarah'), { ok: true, name: 'Jarvis' });

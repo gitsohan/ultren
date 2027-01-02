@@ -5,6 +5,8 @@
 
 const GREETINGS: [&str; 5] = ["hey", "hi", "hay", "heya", "hiya"];
 const DEFAULT_NAMES: [&str; 1] = ["jarvis"];
+/// The longest word that may come before the bare name.
+const SHORT_CALL: usize = 5;
 
 pub struct WakeWord {
     names: Vec<String>,
@@ -81,6 +83,21 @@ impl WakeWord {
     pub fn scan(&self, text: &str) -> Scan {
         let words = tokens(text);
         let mut closest: Option<usize> = None;
+        // The name itself, heard exactly, after one short word that opens what was said, whatever that word is.
+        let opens = |i: usize| i == 0 || text[words[i - 1].end..words[i].start].contains(['.', '?', '!']);
+        for (i, w) in words.iter().enumerate() {
+            if !self.names.contains(&w.word) {
+                continue;
+            }
+            let after_one = i > 0
+                && opens(i - 1)
+                && words[i - 1].word.chars().count() <= SHORT_CALL
+                && text[words[i - 1].end..w.start].chars().all(|c| c == ' ' || c == ',');
+            if after_one {
+                let rest = text[w.end..].trim_start_matches(|c: char| !c.is_alphanumeric());
+                return Scan { rest: Some(rest.trim().to_string()), distance: Some(0) };
+            }
+        }
         for i in 0..words.len().saturating_sub(1) {
             let w = &words[i];
             if !GREETINGS.contains(&w.word.as_str()) {
@@ -200,6 +217,13 @@ mod tests {
             ("Hey Harvey", None),
             ("Hey jars is ready", None),
             ("Jarvis is great", None),
+            ("Jarvis", None),
+            ("Ê Jarvis, mở Safari", Some("mở Safari")),
+            ("Này Jarvis ơi", Some("ơi")),
+            ("Yo, Jarvis.", Some("")),
+            ("About Jarvis", Some("")),
+            ("Talking about Jarvis", None),
+            ("Please Jervis", None),
             ("I told him hey Jarvis", None),
             ("Um hey Jarvis, open Mail", Some("open Mail")),
             ("Okay, hi Jarvis", Some("")),

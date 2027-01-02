@@ -83,13 +83,15 @@
   const field = document.createElement('input');
   Object.assign(field.style, { position: 'fixed', left: '0', top: '0', width: '1px', height: '1px', opacity: '0', pointerEvents: 'none' });
   // Its name is its look's (the sidecar's LOOKS).
-  const NAMES = { jarvis: 'JARVIS', classic: 'Roamie', glayos: 'GlayOS', ultren: 'Ultren', anime: 'Anime Girl', sarah: 'Sarah', adrian: 'Adrian', rita: 'Rita X' };
+  const NAMES = { jarvis: 'JARVIS', classic: 'Roamie', glayos: 'Glay', ultren: 'Ultren', anime: 'Mika', sarah: 'Sarah', adrian: 'Adrian', rita: 'Rita' };
   field.setAttribute('aria-label', 'Message for Jarvis');
   field.autocomplete = 'off'; field.spellcheck = false;
   document.addEventListener('DOMContentLoaded', () => document.body.appendChild(field));
   if (document.body) document.body.appendChild(field);
 
   let ask = null;
+  // A question with buttons on screen: nothing else may take its bubble until it's answered.
+  const asking = () => !!ask && !ask.bar;
   const bar = Jarvis.askBar;
   const focusField = () => { typing(true); setTimeout(() => (ask?.bar ? bar.focus() : field.focus()), 30); ask?.h.focus(true); };
   // Enter sends and Esc closes, in the bubble's hidden input and in the field (where Shift+Enter adds a line).
@@ -134,7 +136,7 @@
     const h = capR() && choices && !m.mask
       ? N().prompt(question, choices, (i) => finishAsk(i === 0 ? 'yes' : m.deny ?? null))
       : a.prompt({ placeholder: question, mask: m.mask, onPress: focusField, choices, onChoose: (i) => finishAsk(i === 0 ? 'yes' : m.deny ?? null) });
-    ask = { id: m.id, h, choices, sel: -1, label: null };
+    ask = { id: m.id, h, choices, sel: -1, label: null, deny: m.deny ?? null, m };
     if (choices) { ask.label = field.getAttribute('aria-label'); field.setAttribute('aria-label', `${question} Press Y to allow or N to decline.`); }
     focusField();
   };
@@ -150,12 +152,12 @@
       e.preventDefault();
       const n = ask.choices.length, key = e.key.toLowerCase();
       if (key === 'y') finishAsk('yes');
-      else if (key === 'n' || key === 'escape') finishAsk(null);
+      else if (key === 'n' || key === 'escape') finishAsk(ask.deny);
       else if (key === 'tab' || key === 'arrowright' || key === 'arrowleft') {
         const back = key === 'arrowleft' || (key === 'tab' && e.shiftKey);
         ask.sel = ask.sel < 0 ? (back ? n - 1 : 0) : (ask.sel + (back ? n - 1 : 1)) % n;
         ask.h.select(ask.sel);
-      } else if ((key === 'enter' || key === ' ') && ask.sel >= 0) finishAsk(ask.sel === 0 ? 'yes' : null);
+      } else if ((key === 'enter' || key === ' ') && ask.sel >= 0) finishAsk(ask.sel === 0 ? 'yes' : ask.deny);
       return;
     }
     setTimeout(syncField, 0); // arrows, Home and End move the caret without an input event
@@ -244,7 +246,7 @@
       current = null;
     }
     // Every queued tool has finished but the turn is still going: keep a quiet thinking tag up until the next thing.
-    if (responding && !notchOn() && !speech && !thought && !listen?.open && !research && !agentish && !Jarvis.ink?.playing) {
+    if (responding && !asking() && !notchOn() && !speech && !thought && !listen?.open && !research && !agentish && !Jarvis.ink?.playing) {
       thought = getAgent()?.think('', { stream: true, quiet: true }) ?? null;
     }
   }
@@ -294,11 +296,11 @@
           const p = a.visible ? [a.pos.x, a.pos.y - a.pos.r - 28] : cursor ? [cursor[0] + 30, cursor[1] + 26] : [innerWidth / 2, innerHeight / 3];
           Jarvis.agentHome?.hatch(p);
         } else if (notchOn()) N().begin();
-        else if (!listen?.open && !waveTurn) thought = a.think('', { stream: true });
+        else if (!listen?.open && !waveTurn && !asking()) thought = a.think('', { stream: true });
         break;
       case 'thinking':
         if (notchOn()) { if (!research && !agentish) N().think(e.text); break; }
-        if (speech || listen?.open || research || agentish || (waveTurn && !a.visible)) break;
+        if (speech || asking() || listen?.open || research || agentish || (waveTurn && !a.visible)) break;
         if (!thought) thought = a.think('', { stream: true, quiet: true });
         thought.append(e.text);
         break;
@@ -496,7 +498,7 @@
     const a = getAgent();
     if (m.state) liveOn = m.state !== 'closed';
     if (m.turn) { liveFresh = false; if (!notchOn()) { listen?.close(); listen = null; } return; }
-    if (m.state === 'closed') { liveFresh = false; listen?.close(); listen = null; if (notchOn() && !responding) N().close(); return; }
+    if (m.state === 'closed') { liveFresh = false; listen?.close(); listen = null; if (notchOn() && !responding && !asking()) N().close(); return; }
     if (m.hint) liveHint = m.hint;
     const open = () => { if (!listen && !ask) { endTalk(); listen = a.listen({ placeholder: liveHint }); } };
     if (m.heard != null) { liveFresh = false; if (notchOn()) N().heard(m.heard); else { open(); listen?.set(m.heard); } return; }
@@ -528,6 +530,27 @@
     }, 150);
   }
 
+  // "Where I appear" was changed, maybe mid-reply or mid-call: the old place empties, and a call or an open
+  // question carries on in the new one.
+  function moveTo(on, style) {
+    if (on === notchOn()) { if (on && style) N().style = style; return; }
+    const a = getAgent(), question = asking() ? ask.m : null;
+    if (question) { ask.id = null; finishAsk(null); } // taken down without answering it
+    if (on) {
+      if (style) N().style = style;
+      N().enabled = true;
+      endTalk(); listen?.close(); listen = null;
+      if (a?.visible) a.hide();
+      if (liveOn) N().listen();
+    } else {
+      // The style is left alone: changing it here would bring the capsule back out.
+      N().close();
+      N().enabled = false;
+      if (liveOn && a) listen = a.listen({ placeholder: liveHint });
+    }
+    if (question) openAsk(question);
+  }
+
   // Moved to the screen the cursor is on: drop the sidekick from its old spot and hold messages until
   // the page has its new size and the cursor's new position, so it appears right beside the cursor.
   let held = null;
@@ -553,7 +576,7 @@
     Jarvis.wake?.(); // the frame loop naps while the sidekick is hidden
     if (m.kind === 'speech') { Jarvis.voiceOut?.handle(m); return; } // plays on, even while it changes screens
     if (held) { held.q.push(m); return; }
-    if (m.kind === 'notch') { if (Jarvis.notch) { Jarvis.notch.enabled = !!m.on; if (m.style) Jarvis.notch.style = m.style; if (!m.on) Jarvis.notch.close(); } return; }
+    if (m.kind === 'notch') { if (Jarvis.notch) moveTo(!!m.on, m.style); return; }
     if (m.kind === 'sound') { if (Jarvis.sfx) Jarvis.sfx.enabled = m.on; return; }
     if (m.kind === 'size') { for (const t of Jarvis.tiles ?? []) t.creature.setForm?.(m.size); return; }
     if (m.kind === 'style') { Jarvis.setStyle(m.style); return; }
@@ -623,7 +646,7 @@
     dropAutoListen();
     const a = getAgent();
     if (!a || !up()) return;
-    if (ask) { finishAsk(null); return; }
+    if (ask) { finishAsk(ask.deny ?? null); return; }
     if (liveOn) { send({ type: 'live_hangup', via: 'esc' }); return; }
     if (hearing) { hearing = false; send({ type: 'listen_cancel' }); return; }
     if (responding || Jarvis.voiceOut?.playing()) { send({ type: 'menu', id: 'stop', via: 'esc' }); Jarvis.voiceOut?.stop(); return; }

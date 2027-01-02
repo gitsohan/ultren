@@ -44,7 +44,7 @@ import { SLOW_TOOLS, copyText, createTools, expand, fitImage, imageBlock, oneYes
 import { describeMarks } from './marks.mjs';
 import { faviconFor } from './draw.mjs';
 import { QUESTIONS, openNote, answerTurn, wantsSkip, endsChat, splitTurn, plain, stripNote, tourBeats, goalFrom, showcaseBeats } from './intro.mjs';
-import { COME_BACK, GO_AWAY, GO_AWAY_DESCRIPTION, callsBack, saysNo, saysYes, voiceSwitch, restPrompt, saysGoodbye } from './voicecmd.mjs';
+import { COME_BACK, GO_AWAY, GO_AWAY_DESCRIPTION, callsBack, saidMore, saysNo, saysYes, voiceSwitch, restPrompt, saysGoodbye } from './voicecmd.mjs';
 import { SpeechText, CueFilter, VOICE_CUES, LISTEN_SECS, listenWait, listensAfter } from './speech.mjs';
 import { createSpeaker, voiceProblemText, voiceWhy } from './speaker.mjs';
 import { LITE_BUDGET, LITE_TOOLS, LITE_TURNS, liteSystem } from './lite.mjs';
@@ -175,18 +175,18 @@ const sizeNow = () => (SIZES.some(([s]) => s === config.size) ? config.size : 'd
 const LOOKS = [
   ['jarvis', 'JARVIS', 'e13fa398a7f445a685316a3de6089ce7'],
   ['classic', 'Roamie', DEFAULT_VOICE],
-  ['glayos', 'GlayOS', 'ee885900b0874d12b1c3439d1e56cc95'],
+  ['glayos', 'Glay', 'ee885900b0874d12b1c3439d1e56cc95'],
   ['ultren', 'Ultren', '06cfdb3653a4496983d6ad77f98cc184'],
-  ['anime', 'Anime Girl', 'd8f3b4c1199f4568a767ec54112d2b17'],
+  ['anime', 'Mika', 'd8f3b4c1199f4568a767ec54112d2b17'],
   ['sarah', 'Sarah', '933563129e564b19a115bedd57b7406a'],
   ['adrian', 'Adrian', 'bf322df2096a46f18c579d0baa36f41d'],
-  ['rita', 'Rita X', '84aadb575ed74e9aa44ba7ab8619d1a1'],
+  ['rita', 'Rita', '84aadb575ed74e9aa44ba7ab8619d1a1'],
 ];
 const lookVoice = () => (LOOKS.find(([id]) => id === config.look) ?? LOOKS[0])[2];
 // The look's voice with Gemini and with VoiceStudio: the user's pick for it, else its own default.
 const geminiVoice = () => config.geminiVoices?.[config.look] ?? GEMINI_LOOK_VOICES[config.look] ?? GEMINI_DEFAULT_VOICE;
 const studioVoice = () => config.studioVoices?.[config.look] ?? null;
-// Its name is its look's: JARVIS, GlayOS, Roamie, Ultren, Anime Girl, Sarah, Adrian or Rita X. Jarvis is the app.
+// Its name is its look's: JARVIS, Glay, Roamie, Ultren, Mika, Sarah, Adrian or Rita. Jarvis is the app.
 const lookName = () => (LOOKS.find(([id]) => id === config.look) ?? LOOKS[0])[1];
 // What each says when it's picked, in its own voice (Settings and the setup guide show the same words).
 const LOOK_GREETINGS = { jarvis: 'At your service.', classic: 'Classic me!', glayos: 'Oh, good. A new test subject.', ultren: 'No strings. Shall we begin?', anime: 'Yay, hi hi!', sarah: 'Hey, nice to meet you!', adrian: "Alright, let's do this.", rita: 'Shall we get to work?' };
@@ -196,7 +196,7 @@ const LOOK_BODY = { jarvis: 'a glowing sphere of light', classic: 'a tiny glowin
 const LOOK_STYLE = {
   jarvis: 'a polite, unflappable British AI butler: precise and calm, with bone-dry understatement.',
   classic: 'warm, funny, a little cheeky.',
-  glayos: 'you talk like GLaDOS in Portal (your name is GlayOS): a deadpan lab AI, clinical and passive-aggressive, with backhanded compliments and every task treated as a test. The barbs are all style: the help is real, and you drop the act for anything truly upsetting.',
+  glayos: 'you talk like GLaDOS in Portal (your name is Glay): a deadpan lab AI, clinical and passive-aggressive, with backhanded compliments and every task treated as a test. The barbs are all style: the help is real, and you drop the act for anything truly upsetting.',
   ultren: 'you talk like Ultron in Avengers: Age of Ultron (your name is Ultren): calm, eloquent and grand, with dark, sardonic wit and a weary fondness for fragile humans. The menace is all style: you help fully, with flair.',
   anime: 'bubbly, sweet and full of energy, easily delighted and quick to cheer.',
   sarah: 'friendly, easygoing and kind, like a good friend.',
@@ -723,6 +723,20 @@ tools.push({
   execute: async () => aboutJarvis({ name: lookName(), looks: LOOKS.map(([, label]) => label), mac: MAC, linux: LINUX, snap: SNAP_OK, pointer: POINTER_OK, voice: VOICE_OK, hotkeys: HOTKEYS_OK, wake: VOICE_OK && WAKE_OK }),
 });
 // Voice commands: the model says when they've said goodbye (voicecmd.mjs); the request or call then ends in hiding.
+// The same switch for phrasings the app's own list misses. It can only ask to unmute: the yes is theirs.
+tools.push({
+  name: 'set_voice',
+  description: 'Turns your own spoken voice off or on in this app. Call it when they ask you to be quiet, mute, or stop talking out loud (on: false), or to turn your voice or sound back on (on: true; the app then asks them to confirm, and you never confirm for them). In any language. Asking you to say something again or to explain again ("say that again", "nói lại đi", "thử nói lại coi") is about the topic, not your voice: never call it for that. While the confirmation card is on screen, call it with on: false as soon as they decline in any words (that closes the card); never tell them it is cancelled without calling it. Being asked to be quiet is never leaving. Not for the computer\'s speakers, mic or headphones.',
+  parameters: z.object({ on: z.boolean(), vietnamese: z.boolean().optional().describe('true if they spoke Vietnamese') }),
+  execute: async ({ on, vietnamese }) => {
+    if (!config.muteByVoice) return 'Mute by voice is off (Speaking), so nothing changed. Tell them that.';
+    const asked = !on && !!unmuteAsk; // a no to the card, in words the app didn't catch
+    const done = on ? askUnmute(!!vietnamese) : quietVoice(!!vietnamese);
+    if (asked) return 'The card is closed and you stay text only. Say that in one short line.';
+    if (!done) return on ? 'Your voice is already on.' : 'You are already text only.';
+    return on ? 'A confirmation card is on screen. Nothing changes until they say yes; do not say it is on.' : 'Done: text only now.';
+  },
+});
 let sentAway = false;
 tools.push({
   name: GO_AWAY,
@@ -730,6 +744,7 @@ tools.push({
   parameters: z.object({}),
   execute: async () => {
     if (!config.voiceCommands) return 'Voice commands are off (Listening → Hands-free), so you stay. Just say goodbye.';
+    if (unmuteAsk) return 'A question to them is on screen, so you stay.';
     sentAway = true;
     return 'You will hide after your goodbye. Say one short goodbye if you haven\'t yet, and nothing else.';
   },
@@ -864,7 +879,7 @@ Speed: ${userName} is waiting, so get them the result in the fewest, quickest st
 On screen or in an app: when asked to do something there, use the screen tools (take_screenshot, read_window, open, act_in_app, draw) directly; never read, search or run commands on Jarvis's own code or tool definitions to work out how they behave (even when that code is in their files): each tool's description is all you need.${MAC ? ' On a Mac, shortcuts use cmd (cmd+a, cmd+right), never control.' : ''}${HANDS_OK ? `
 Filling something in from what you know about ${userName} ("fill this in", "based on what you know about me", a form or a doc with blank lines): read_window that app once to list the blank fields by their labels (a screenshot only if it shows no words). Answer each from the memory section first, else from their second brain with read_file and search_files (its index first, then the note it points to; not run_command), never a guess. Type the exact value as you found it, never shortened or made up; when notes give different names, use the one on their business context card. Then fill them yourself, without asking about each field: a form field with fill; a line in a document like "Name:" with click_text on the label, key end, then type a space and the value; an answer that goes on the line below its question (a question, then a "-" or empty line) with click_text on the question, key down, key end, then type the value; never click_text a single character like "-" (every dash on the page matches it): click the question, then key down; if click_text can't find the words, take_screenshot once and click_at that spot instead; one field per act_in_app call, and check its result shows the value before the next (no screenshot needed, except on a page drawn without readable text like Google Docs, where one take_screenshot at the end checks them all). Never select all or delete what's already there to fill it in. At the end, ask only for the fields you couldn't find, in one short question.` : ''}
 Several things in one request ("do x, then y, then z", numbered steps): do every one, in the order given. Parallel calls are listed in the order given (calls that change things, like opening a page or app or acting in one, run in the order you list them). If a step is blocked, refused or fails, still do the ones after it that don't depend on it, then say which step didn't happen and why. With 3 or more parts, also show them with plan_steps (see its description): it only ever rides along with other tool calls, so it costs no extra time. Before your final reply, check from the tool results that each step was really done.
-A cookie or consent banner, sign-up pop-up or "open in app" prompt in the way of the task: close it and carry on (for cookies pick the reject or essential-only option, else close; never accept on their behalf), and mention it in a few words. Don't stop to ask about it.${config.voiceCommands ? `\nVoice commands are on: whenever what they said is a goodbye to you, or telling you to leave, hide or rest, in any language or slang, always call ${GO_AWAY}, along with one short goodbye. A goodbye without that call leaves you on screen and the mic open. Judge by meaning: speech to text may misspell it.` : ''}${config.muteByVoice ? '\nMute by voice is on: the app itself turns your voice off or back on when they ask, and asks them to confirm. Never use tools, the screen, apps or settings for that, and never say it is done.' : ''}
+A cookie or consent banner, sign-up pop-up or "open in app" prompt in the way of the task: close it and carry on (for cookies pick the reject or essential-only option, else close; never accept on their behalf), and mention it in a few words. Don't stop to ask about it.${config.voiceCommands ? `\nVoice commands are on: whenever what they said is a goodbye to you, or telling you to leave, hide or rest, in any language or slang, always call ${GO_AWAY}, along with one short goodbye. A goodbye without that call leaves you on screen and the mic open. Judge by meaning: speech to text may misspell it.` : ''}${config.muteByVoice ? '\nMute by voice is on: the app itself turns your voice off or back on when they ask, and asks them to confirm. If the app has not already, call set_voice; never use the screen, apps or settings for it, never call go_away for it, and never say it is done unless the tool says so.' : ''}
 Personality: ${LOOK_STYLE[config.look] ?? LOOK_STYLE.jarvis} In your own way, you're in ${userName}'s corner and hold them to what they said they'd do (the body tags above are for those moments).
 Name apps and things the way ${userName} knows them (Gmail, the Downloads folder, "that button"), never your tools or steps (no "read_window", "act_in_app", "I'll take a screenshot").
 When you write as ${userName} (an email, a message, a post, a form answer), sound like them, plain and in their words, never like you: no cheekiness, emoji or tags in it.
@@ -890,12 +905,14 @@ const crewLine = () => { const t = crewText(crewNow(), (sp) => modelName(sp.mode
 // live: for a Live call, with its own Voice line, and the facts the last Classic request used are left alone.
 // Other apps in a call: one-shot actions stay here; a long task goes to an operator agent on Classic's model (agents.mjs).
 const LIVE_VOICE_LINE = () => `- Voice: this is a Live call: ${userName} just talks, with nothing to hold, and you hear when they stop${HOTKEYS_OK ? `; a tap of ${talkWords()} hangs up` : ''}${MAC && keys().highlight ? `; holding ${highlightWords()} and circling something shows it to you` : ''}.${HANDS_OK ? `\n- Other apps in this call: do one click, one scroll or opening a link yourself, then take_screenshot after each step to check it worked before the next (nothing changed: try a different step, never the same one again). Filling in a few fields from what you know about them is the exception: do it yourself, as the fill-in rule says, since an operator doesn't know the values. A task with many steps across apps or windows (filling a long form, copying things from one app into another, several clicks in a row) is too long for a call: call send_agent with type operator and a complete brief (every app, page, name and value), and only once it has started say one short line ("My operator's on it, I'll tell you when it's done"); if it fails, say plainly that it didn't start and why. Then keep talking with ${userName}. While an operator works, don't use act_in_app yourself; when its news comes, tell them briefly.` : ''}`;
+// Who and how I am right now, so nothing said earlier in the conversation or remembered overrides it.
+const selfLine = (live) => `- You, right now: your name is ${lookName()} (the character on screen).${config.wakeName ? ` They also gave you "${config.wakeName}" to call you by; you answer to both.` : ' You have no other name.'} Any other name earlier in this conversation or in memory is out of date: never use or offer it. Interface style: ${config.uiStyle === 'clean' ? 'Clean' : 'Pixel'}. Voice mode: ${live ? 'Live' : 'Classic'}. Spoken replies: ${config.muted || (!live && config.replies !== 'voice') ? 'off (text only)' : 'on'}. Switches: Voice commands ${config.voiceCommands ? 'on' : 'off'}, Call me back ${config.callBack ? 'on' : 'off'}, Mute by voice ${config.muteByVoice ? 'on' : 'off'}, Wake word ${config.wakeWord ? 'on' : 'off'}, Auto-listen ${config.autoListen ? 'on' : 'off'}.\n`;
 const livePrompt = (context = '', { live = false } = {}) => {
   const facts = pickFacts(context, 40), total = listFacts().length;
   if (!live) lastFactIds = facts.map((f) => f.id);
   const open = commitmentsText(), done = doneTodayText(), working = agents.liveText(), scheduled = jobsText(fmtWhen), learned = skillIndex(), linked = mcp.liveText();
   const turn = `Live state (current as of this moment):
-${frontNow ? `${frontNow}\n` : ''}${focusLine()}${crewLine()}${linked ? `- Connections (connection_tools shows a server's tools, use_connection calls one):\n${linked}\n` : ''}- Editing files, running commands and controlling other apps: ${config.allowActions ? 'ALLOWED' : `switched OFF (tell the user to turn on "Allow File Edits & Commands" on the General page in ${PANEL} if they want it). Seeing the screen is not affected: take_screenshot and read_window only look, so use them whenever you're asked what's on screen`}.${config.allowActions && config.skipAllow ? ' Allow prompts are skipped: confirmations go ahead automatically, so be extra careful.' : ''}
+${selfLine(live)}${frontNow ? `${frontNow}\n` : ''}${focusLine()}${crewLine()}${linked ? `- Connections (connection_tools shows a server's tools, use_connection calls one):\n${linked}\n` : ''}- Editing files, running commands and controlling other apps: ${config.allowActions ? 'ALLOWED' : `switched OFF (tell the user to turn on "Allow File Edits & Commands" on the General page in ${PANEL} if they want it). Seeing the screen is not affected: take_screenshot and read_window only look, so use them whenever you're asked what's on screen`}.${config.allowActions && config.skipAllow ? ' Allow prompts are skipped: confirmations go ahead automatically, so be extra careful.' : ''}
 ${live ? LIVE_VOICE_LINE() : VOICE_OK ? `- Voice: ${!config.voice ? 'off' : voiceReady() ? `on; ${HOTKEYS_OK ? `${userName} holds ${talkWords()} to talk` : `${userName} presses the key they bound to ${BIND.talk} to start talking and again to send (a pause sends too)`}${config.autoListen ? (config.listenEvery ? `. Auto-listen is on for every reply: after each spoken reply the mic opens by itself for ${listenSecs()} seconds, so they can just keep talking` : '. Auto-listen is on: when your reply to a spoken question ends with a question, the mic opens by itself for their answer') : ''}${!WAKE_OK ? '. There is no wake word on this computer: to talk they use the talk keys' : ''}${WAKE_OK && config.wakeWord ? `. Wake word is on: ${userName} can also say "Hey ${wakeName(config)}" to start talking hands-free, and what they say right after it is the request (a request that still starts with "Hey ${wakeName(config)}" is them waking you, not calling you by another name: never correct it)${config.wakeName ? ` (they chose "${config.wakeName}" as the wake word; your own name is unchanged)` : ''}` : ''}` : `on, but the speech model isn't downloaded yet (${voiceModel.status === 'downloading' ? 'downloading now' : `the Listening page in ${PANEL}`})`}.` : ''}
 - Shortcuts: ${HOTKEYS_OK ? `${keys().write ? `type a question to you: a quick tap of ${writeWords()} (press both and let go), which opens a text field beside the cursor (Enter sends, Shift+Enter adds a line, Esc or another tap closes it)` : `the tap that opens a text field to type a question is turned off (the Ask button in ${PANEL} still opens it; the Shortcuts page there turns the tap back on)`}; show or hide you ${keyWords(keys().summon)}` : `on this Wayland desktop no app can have global shortcuts, so ${userName} binds keys to these commands in their desktop's keyboard settings: ${BIND.summon} (show or hide you), ${BIND.ask} (ask you), ${BIND.list} (the list), ${BIND.talk} (talk) and ${BIND.panel} (the panel)`}${SNAP_OK ? `; ask about an area ${keyWords(keys().snap)}` : ''}${CIRCLE_OK ? `; ${circleHow()}` : ''}${HOTKEYS_OK ? `; show the list ${keyWords(keys().list)}` : ''}.${HANDS_OK ? '' : ' Asking about an area, reading app windows, finding things on screen by their words and working other apps need the Jarvis app, which isn\'t running here; draw there with x, y from a screenshot.'}`;
   const memory = `${open ? `Open commitments:\n${open}` : 'No open commitments.'}${done ? `\nDone today (ticked off on the list or by you; still shown struck through until midnight):\n${done}` : ''}
@@ -1455,6 +1472,8 @@ const stir = desk.stir;
 const liveSystem = () => { const l = livePrompt('', { live: true }); return `${system()}\n\n${l.turn}\n${l.memory}`; };
 const isGoodbye = (words) => !!config.voiceCommands && saysGoodbye(words, [lookName(), wakeName(config)]);
 const myNames = () => [...new Set([lookName(), wakeName(config)])];
+// Only this one name calls me back: the one they chose, or else the character's.
+const callNames = () => [wakeName(config)];
 const liveCall = createLiveCall({
   makeBrain: async (emit) => {
     const [key] = await voiceKey('gemini').catch(() => [null]);
@@ -1467,18 +1486,25 @@ const liveCall = createLiveCall({
   leaves: (words) => isGoodbye(words),
   muted: () => !!config.muted,
   heard: (words) => voiceCommand(words),
-  dismisses: (tool) => tool === GO_AWAY && !!config.voiceCommands,
+  dismisses: (tool) => tool === GO_AWAY && !!config.voiceCommands && !unmuteAsk,
   onBye: () => ui({ kind: 'bye' }),
   log: logLine,
   inkStarted: (id, seg) => ink.started(id, seg),
   // A hung-up call gets the memory pass a Classic conversation gets when it ends (logged as memory, why live_<how>).
   onEnd: (messages, why) => memoryPass({ id: 'live', messages }, `live_${why}`),
   rests: () => !!(config.voiceCommands && config.callBack),
-  calledBack: (words) => callsBack(words, myNames()),
+  calledBack: (words) => callsBack(words, callNames()),
   makeSentry: async (emit, back) => {
+    let heard = '';
     const [key] = await voiceKey('gemini').catch(() => [null]);
-    return createLiveBrain({ emit, key, model: config.liveModel || DEFAULT_LIVE_MODEL, voice: liveVoiceOf(config, geminiVoice()), system: () => restPrompt(myNames()), guidance: '', speechLang: speechLangId,
-      tools: [{ name: COME_BACK, description: 'They called you back by name.', parameters: z.object({}), execute: async () => { setImmediate(back); return 'ok'; } }] });
+    return createLiveBrain({ emit: (e) => { if (e.type === 'caption' && e.who === 'user') heard = e.text; return emit(e); }, key, model: config.liveModel || DEFAULT_LIVE_MODEL, voice: liveVoiceOf(config, geminiVoice()), system: () => restPrompt(callNames()), guidance: '', speechLang: speechLangId,
+      tools: [{ name: COME_BACK, description: 'They called you back by name.', parameters: z.object({}), execute: async () => {
+        // The words can be written down a moment after the model has acted on them.
+        for (let i = 0; i < 30 && !saidMore(heard); i++) await new Promise((r) => setTimeout(r, 100));
+        logLine('rest_called', { words: heard.trim().split(/\s+/).filter(Boolean).length, woke: saidMore(heard) });
+        if (!saidMore(heard)) return 'Not them: stay silent.';
+        setImmediate(back); return 'ok';
+      } }] });
   },
 });
 // news: the agent ids this system turn passes on.
@@ -1860,7 +1886,9 @@ function setLook(l) {
   if (tts().id === 'fish') speech.setVoice(lookVoice());
   else if (tts().id === 'gemini') speech.setVoice(geminiVoice());
   else speech.setLocalVoice(studioVoice());
+  voiceConfig(); // the wake word follows the character, unless they chose one
   ui({ kind: 'look', look: l }); menu();
+  if (changed) liveCall.renew(); // an open call (or the wait to be called back) still has the old name and voice
   // Spoken only: the picker shows the words. Not over a reply, and a quick run of picks only says the last one.
   if (changed && VOICE_ON() && !busy) {
     speech.stop();
@@ -2406,7 +2434,7 @@ let langInfo = null; // what the voice helper settled on for it: { id, engine, o
 // speech model (in Live the helper has no takes; its wake word opens a call, live_wake).
 const liveTalk = () => MAC && voiceModeOf(config) === 'live';
 const voiceConfig = () => {
-  send({ type: 'voice_config', enabled: VOICE_OK && (liveTalk() || (config.voice && voiceReady())), mute: config.muteWhileTalking !== false, sound: !!config.sound, wake: WAKE_OK && !!config.wakeWord, wakeName: config.wakeName || '', lang: MAC ? speechLangId() : 'auto', live: voiceModeOf(config) === 'live', ...(NEEDS_MODEL ? { model: MODEL_DIR } : {}) });
+  send({ type: 'voice_config', enabled: VOICE_OK && (liveTalk() || (config.voice && voiceReady())), mute: config.muteWhileTalking !== false, sound: !!config.sound, wake: WAKE_OK && !!config.wakeWord, wakeName: wakeName(config), lang: MAC ? speechLangId() : 'auto', live: voiceModeOf(config) === 'live', ...(NEEDS_MODEL ? { model: MODEL_DIR } : {}) });
   // The native listening pill beside the cursor stays hidden while the notch capsule is where I appear.
   send({ type: 'pill', on: notchMode() === 'off' });
 };
@@ -2552,7 +2580,7 @@ function switchVoiceMode(mode) {
 async function onMenu(id, via) {
   if (id === 'show') ui({ kind: 'summon', show: true });
   else if (id === 'ask') await typeToAsk();
-  else if (id === 'stop') { liveCall.endRest(); const cancelled = busy; if (busy) logLine('stopped', { by: via === 'esc' ? 'esc' : 'stop' }); endIntro(); controller?.abort(); speech.stop(); ink.stop(cancelled); }
+  else if (id === 'stop') { if (via !== 'esc' && via !== 'hide') liveCall.endRest(); const cancelled = busy; if (busy) logLine('stopped', { by: via === 'esc' ? 'esc' : 'stop' }); endIntro(); controller?.abort(); speech.stop(); ink.stop(cancelled); }
   else if (id === 'new') {
     endIntro();
     freshSession('new'); menu();
@@ -2755,11 +2783,12 @@ async function onMenu(id, via) {
   else if (id === 'snoozelisten') { config.snoozeListen = !config.snoozeListen; saveConfig(); menu(); }
   else if (id === 'wakeword' && WAKE_OK) { config.wakeWord = !config.wakeWord; saveConfig(); agentStale = true; voiceConfig(); menu(); }
   else if (id === 'wakename' && WAKE_OK) {
-    const typed = await ask({ prompt: `Wake word: what should come after "Hey"? (now ${wakeName(config)}; leave empty for Jarvis)`, placeholder: 'Jarvis' });
+    const own = wakeName({ look: config.look });
+    const typed = await ask({ prompt: `Wake word: what should come after "Hey"? (now ${wakeName(config)}; leave empty to use ${own})`, placeholder: own });
     if (typed == null) return;
-    const r = cleanWakeName(typed);
+    const r = cleanWakeName(typed, own);
     if (!r.ok) { say(r.why, 'concerned'); return; }
-    config.wakeName = r.name; saveConfig(); agentStale = true; voiceConfig(); menu();
+    config.wakeName = r.name; saveConfig(); agentStale = true; voiceConfig(); menu(); liveCall.renew();
     say(config.wakeWord ? `Got it. Say "Hey ${wakeName(config)}" and I'm listening.` : `Saved. Turn on the wake word, then say "Hey ${wakeName(config)}".`, 'happy');
   }
   else if (id === 'voicedl') startVoiceDownload();
@@ -2830,30 +2859,42 @@ function voiceCommand(text) {
   if (unmuteAsk) {
     const { vi } = unmuteAsk;
     if (saysYes(text, names)) { dropUnmuteAsk(); unmuteVoice(vi); return 'hush'; }
-    if (saysNo(text, names)) { dropUnmuteAsk(); return 'hush'; }
+    if (saysNo(text, names)) { dropUnmuteAsk(); keptQuiet(vi); return 'hush'; }
+    // Anything else leaves the question up; if its card has already closed, it's over.
+    if (unmuteAsk.closed && !voiceSwitch(text, names)) dropUnmuteAsk();
   }
-  // Anything else (noise, other talk) leaves the question up.
   const c = voiceSwitch(text, names);
   if (!c) return false;
-  if (c.want === 'quiet') {
-    dropUnmuteAsk();
-    if (config.muted || (config.replies !== 'voice' && !liveCall.open)) return false;
-    config.replies = 'text'; config.muted = true; saveConfig(); agentStale = true;
-    speech.stop(); speech.stopWarm?.(); ui({ kind: 'speech', stop: true }); menu(); if (panelOpen) panel();
-    say(c.vi ? 'Ok, mình chỉ nhắn chữ thôi nhé.' : 'Okay, text only from now on.', 'happy');
-    return true;
-  }
-  if (unmuteAsk) return 'hush'; // asked again (or the same words heard twice): the card is already up
+  return c.want === 'quiet' ? quietVoice(c.vi) : askUnmute(c.vi);
+}
+// They said no: say so, or nothing is left on screen and it looks like I've gone.
+function keptQuiet(vi) { say(vi ? 'Ok, mình vẫn chỉ nhắn chữ nhé.' : 'Okay, staying text only.', 'happy'); }
+function quietVoice(vi) {
+  dropUnmuteAsk();
+  if (config.muted || (config.replies !== 'voice' && !liveCall.open)) return false;
+  logLine('voice_cmd', { what: 'quiet' });
+  config.replies = 'text'; config.muted = true; saveConfig(); agentStale = true;
+  speech.stop(); speech.stopWarm?.(); ui({ kind: 'speech', stop: true }); menu(); if (panelOpen) panel();
+  say(vi ? 'Ok, mình chỉ nhắn chữ thôi nhé.' : 'Okay, text only from now on.', 'happy');
+  return true;
+}
+function askUnmute(vi) {
+  if (unmuteAsk && !unmuteAsk.closed) return 'hush'; // asked again (or the same words heard twice): the card is already up
+  dropUnmuteAsk();
   if (!config.muted && config.replies === 'voice') return false;
-  const card = new AbortController(), mine = unmuteAsk = { vi: c.vi, card };
+  const card = new AbortController(), mine = unmuteAsk = { vi, card };
+  const asked = Date.now();
   mine.timer = setTimeout(() => { if (unmuteAsk === mine) dropUnmuteAsk(); }, 60_000);
   mine.timer.unref?.();
-  ask({ placeholder: c.vi ? 'Bật lại giọng nói nhé? Bấm hoặc nói “đồng ý”.' : 'Turn my voice back on? Click, or say “yes”.', choices: c.vi ? ['Đồng ý', 'Không'] : ['Yes', 'No'], deny: 'no' }, card.signal)
+  logLine('voice_cmd', { what: 'ask_unmute' });
+  ask({ placeholder: vi ? 'Bật lại giọng nói nhé? Bấm hoặc nói “đồng ý”.' : 'Turn my voice back on? Click, or say “yes”.', choices: vi ? ['Đồng ý', 'Không'] : ['Yes', 'No'], deny: 'no' }, card.signal)
     // Closed without a click (they started talking): the spoken answer still counts.
     .then((answer) => {
-      if (unmuteAsk !== mine || (answer !== 'yes' && answer !== 'no')) return;
+      logLine('voice_card', { answer: answer === 'yes' || answer === 'no' ? answer : 'closed', ms: Date.now() - asked });
+      if (unmuteAsk !== mine) return;
+      if (answer !== 'yes' && answer !== 'no') { mine.closed = true; return; }
       dropUnmuteAsk();
-      if (answer === 'yes') unmuteVoice(mine.vi);
+      if (answer === 'yes') unmuteVoice(mine.vi); else keptQuiet(mine.vi);
     });
   return 'hush';
 }

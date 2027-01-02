@@ -188,6 +188,7 @@
 /* Each line is its own paragraph with its own direction (Arabic and Hebrew run right to left, in the Arabic font). */
 .nc-line:dir(rtl) { font-family: "Jarvis Arabic RTL", "Martian Mono", "Jarvis Arabic", ui-monospace, Menlo, monospace; }
 .nc-choices { display: flex; gap: 8px; margin-top: 12px; }
+.nc-choices[hidden] { display: none; } /* the rule above would show it anyway */
 .nc-choices button { font: inherit; letter-spacing: inherit; border-radius: 999px; padding: 4px 14px; cursor: pointer;
   border: 1px solid rgba(120,255,226,.45); background: transparent; color: var(--ink); }
 .nc-choices button:first-child { background: var(--accent); border-color: var(--accent); color: #000; }
@@ -790,14 +791,15 @@
       const d = v === 'drop';
       if (d === drop()) return;
       // Open: fold away in the old style, come back out in the new one with the same contents.
-      if (st.open) {
+      if (st.open && !st.prompt) {
         const keep = { mode: st.mode, words: label.textContent };
         close();
-        setTimeout(() => { el.classList.toggle('drop', d); if (!st.open && keep.mode) { setMode(keep.mode, keep.words); show(); } }, 800);
+        setTimeout(() => { el.classList.toggle('drop', d); if (R.notch.enabled && !st.open && keep.mode) { setMode(keep.mode, keep.words); show(); } }, 800);
       } else el.classList.toggle('drop', d);
     },
     get active() { return st.open; },
     listen() {
+      if (st.prompt) return;
       fresh(); setMode('listen', 'Listening'); render(); show();
     },
     level(v) { st.mic = clamp(+v || 0, 0, 1); },
@@ -808,17 +810,19 @@
     replying() { st.tokAt = performance.now(); st.lingerAt = 0; if (st.mode !== 'talk') setMode('reply', 'Answering'); show(); },
     // The answer is being drawn on screen: the capsule folds its text away (one place for the answer) and says so.
     // A click on the pill still opens the text.
-    yieldTo(words) { st.folded = true; st.lingerAt = 0; setMode('tool', words || 'Showing you'); show(); refit(); },
+    yieldTo(words) { if (st.prompt) return; st.folded = true; st.lingerAt = 0; setMode('tool', words || 'Showing you'); show(); refit(); },
     // A new request: clears the last reply, then thinks.
-    begin() { fresh(); this.think(); },
+    begin() { if (st.prompt) return; fresh(); this.think(); },
     think(text) {
+      if (st.prompt) return;
       if (closing() || st.lingerAt) fresh();
       st.lingerAt = 0;
       if (st.mode !== 'tool' || text == null) setMode('think', 'Thinking');
       show();
     },
-    tool(words) { if (closing() || st.lingerAt) fresh(); st.lingerAt = 0; setMode('tool', words || 'Working'); show(); },
+    tool(words) { if (st.prompt) return; if (closing() || st.lingerAt) fresh(); st.lingerAt = 0; setMode('tool', words || 'Working'); show(); },
     text(chunk) {
+      if (st.prompt) { st.reply = (st.reply ?? '') + chunk; return; } // shown once it's answered
       if (closing()) fresh();
       st.lingerAt = 0;
       if (!st.text) chunk = String(chunk).replace(/^\s+/, '');
@@ -828,7 +832,7 @@
     },
     done({ speech } = {}) {
       // A turn cut short by talking again ends while the mic is already on: the capsule stays listening.
-      if (st.mode === 'listen' && st.open) return;
+      if ((st.mode === 'listen' && st.open) || st.prompt) return;
       st.speech = speech ?? null;
       if (!st.text && !st.prompt) { close(); return; }
       if (!st.prompt && !st.folded && st.mode !== 'talk' && st.mode !== 'error') setMode('done', '');
@@ -836,13 +840,13 @@
       linger();
     },
     fail(message) {
-      if (st.mode === 'listen' && st.open) return;
+      if ((st.mode === 'listen' && st.open) || st.prompt) return;
       if (closing()) fresh();
       st.text = String(message ?? 'Something went wrong.'); st.speech = null;
       setMode('error', 'Couldn’t finish'); render(); show(); linger(); announce(st.text);
     },
     // A line on its own (a reminder, a greeting): out, said, back in.
-    say(text) { if (R.notch._busy?.() && st.text) return; st.text = ''; this.text(text); this.done(); },
+    say(text) { if (st.prompt || (R.notch._busy?.() && st.text)) return; st.text = ''; this.text(text); this.done(); },
     // The reply moved to the research card: the capsule stops showing it.
     reset() { st.text = ''; st.heard = ''; render(); },
     // Allow / Don't allow. onChoose(i): the first answers yes. The host's hidden field still takes Y, N, Tab, Enter.
@@ -870,7 +874,7 @@
         select: (i) => [...choicesEl.querySelectorAll('button')].forEach((b, j) => b.classList.toggle('sel', j === i)),
         close: () => {
           if (st.prompt !== me) return; // already answered, or the capsule went away
-          st.prompt = null; choicesEl.hidden = true;
+          st.prompt = null; choicesEl.hidden = true; choicesEl.textContent = '';
           st.text = st.reply ?? ''; st.reply = null; render();
           if (R.notch._busy?.()) R.notch.think(); else if (!st.text) close(); else { setMode('done', ''); linger(); }
         },
